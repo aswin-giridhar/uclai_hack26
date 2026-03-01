@@ -90,11 +90,10 @@ async def upload_paper(
     num_pages = len(_doc)
     _doc.close()
 
-    # Render page images in background — frontend polls /api/pages as they appear
-    loop = asyncio.get_event_loop()
-    asyncio.create_task(
-        loop.run_in_executor(None, pdf_to_page_images, pdf_path, PARSED_DIR, session_id)
-    )
+    # Render page images in background — create_task needs a coroutine, not a Future
+    async def _render_pages():
+        await asyncio.get_event_loop().run_in_executor(None, pdf_to_page_images, pdf_path, PARSED_DIR, session_id)
+    asyncio.create_task(_render_pages())
 
     paper_title = safe_name.replace(".pdf", "")
     paper_id = str(uuid.uuid4())[:8]
