@@ -385,7 +385,7 @@ function MainLayout() {
           </div>
 
           {/* Tab content */}
-          <div style={{ flex: 1, overflow: 'hidden' }}>
+          <div style={{ flex: 1, height: 0, overflow: 'hidden', position: 'relative' }}>
             {tab === 'paper'   && <PaperViewer />}
             {tab === 'summary' && <SummaryPanel />}
             {tab === 'figures' && <FigurePanel />}

@@ -38,7 +38,7 @@ export function SummaryPanel() {
   if (isParsing || !summaryData) {
     return (
       <div style={{
-        height: '100%', display: 'flex', flexDirection: 'column',
+        position: 'absolute', inset: 0, display: 'flex', flexDirection: 'column',
         alignItems: 'center', justifyContent: 'center', gap: 12,
         color: 'var(--text-3)', fontSize: '13px', padding: 24,
       }}>
@@ -52,7 +52,7 @@ export function SummaryPanel() {
   const { tldr, contributions, methodology, results, limitations } = summaryData
 
   return (
-    <div style={{ height: '100%', overflowY: 'auto', padding: '16px', display: 'flex', flexDirection: 'column', gap: 12 }}>
+    <div style={{ position: 'absolute', inset: 0, overflowY: 'auto', padding: '16px', display: 'flex', flexDirection: 'column', gap: 12 }}>
 
       {/* TL;DR */}
       <Card title="TL;DR" color="var(--accent)">

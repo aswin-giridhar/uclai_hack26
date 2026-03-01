@@ -295,7 +295,7 @@ const FEYNMAN_PROMPT =
 
 /* ── Main ─────────────────────────────────────────── */
 export function ChatInterface() {
-  const { messages, currentStreamText, isThinking, isParsing, parseMessage, sendMessage, sessionId } = useApp()
+  const { messages, currentStreamText, isThinking, isParsing, parseMessage, sendMessage, cancelMessage, sessionId } = useApp()
   const [input, setInput] = useState('')
   const bottomRef   = useRef<HTMLDivElement>(null)
   const textareaRef = useRef<HTMLTextAreaElement>(null)
@@ -349,7 +349,7 @@ export function ChatInterface() {
           boxShadow: isBusy ? '0 0 6px var(--amber)' : '0 0 6px rgba(74,222,128,.5)',
         }} />
         <span style={{ color: 'var(--text-3)', fontSize: '12px' }}>
-          {isParsing ? (parseMessage || 'Parsing…') : isThinking ? 'Thinking…' : 'Ready'}
+          {isParsing ? (parseMessage || 'Parsing…') : isThinking ? 'Thinking… (■ to stop)' : 'Ready'}
         </span>
       </div>
 
@@ -442,20 +442,39 @@ export function ChatInterface() {
               caretColor: 'var(--accent)',
             }}
           />
-          <button
-            onClick={submit}
-            disabled={!input.trim() || !sessionId || isBusy}
-            style={{
-              width: 32, height: 32, borderRadius: 9, flexShrink: 0,
-              border: 'none', cursor: 'pointer',
-              background: input.trim() && sessionId && !isBusy ? 'var(--accent)' : 'var(--surface-3)',
-              color: input.trim() && sessionId && !isBusy ? '#0a0008' : 'var(--text-3)',
-              display: 'flex', alignItems: 'center', justifyContent: 'center',
-              transition: 'all .15s', fontSize: '14px', fontFamily: 'inherit',
-            }}
-          >
-            ↑
-          </button>
+          {isBusy ? (
+            <button
+              onClick={cancelMessage}
+              title="Stop generating"
+              style={{
+                width: 32, height: 32, borderRadius: 9, flexShrink: 0,
+                border: 'none', cursor: 'pointer',
+                background: 'rgba(248,113,113,.15)',
+                color: 'var(--red)',
+                display: 'flex', alignItems: 'center', justifyContent: 'center',
+                transition: 'all .15s', fontSize: '13px', fontFamily: 'inherit',
+              }}
+              onMouseEnter={e => (e.currentTarget as HTMLElement).style.background = 'rgba(248,113,113,.28)'}
+              onMouseLeave={e => (e.currentTarget as HTMLElement).style.background = 'rgba(248,113,113,.15)'}
+            >
+              ■
+            </button>
+          ) : (
+            <button
+              onClick={submit}
+              disabled={!input.trim() || !sessionId}
+              style={{
+                width: 32, height: 32, borderRadius: 9, flexShrink: 0,
+                border: 'none', cursor: 'pointer',
+                background: input.trim() && sessionId ? 'var(--accent)' : 'var(--surface-3)',
+                color: input.trim() && sessionId ? '#0a0008' : 'var(--text-3)',
+                display: 'flex', alignItems: 'center', justifyContent: 'center',
+                transition: 'all .15s', fontSize: '14px', fontFamily: 'inherit',
+              }}
+            >
+              ↑
+            </button>
+          )}
         </div>
         <p style={{ color: 'var(--text-3)', fontSize: '11px', marginTop: 6, textAlign: 'center' }}>
           Enter to send · Shift+Enter for new line

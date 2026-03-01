@@ -263,6 +263,33 @@ def _parse_json_response(raw: str) -> dict | None:
     return None
 
 
+def _graph_fallback_from_prose(raw: str) -> dict | None:
+    """Extract nodes from numbered/bulleted lists when model ignores JSON instruction."""
+    import re as _re
+    # Match lines like: "1. **Concept Name**" or "- **Concept Name**" or "1. Concept Name"
+    patterns = [
+        _re.compile(r"^\s*\d+\.\s+\*\*(.+?)\*\*", _re.MULTILINE),  # 1. **Bold**
+        _re.compile(r"^\s*[-•]\s+\*\*(.+?)\*\*", _re.MULTILINE),   # - **Bold**
+        _re.compile(r"^\s*\d+\.\s+([A-Z][^\n]{3,50})", _re.MULTILINE),  # 1. Capitalized Line
+    ]
+    labels: list[str] = []
+    for pat in patterns:
+        found = [m.group(1).strip() for m in pat.finditer(raw)]
+        if len(found) >= 4:
+            labels = found[:12]
+            break
+    if len(labels) < 4:
+        return None
+    # Assign types in rotation: concept, method, concept, result, ...
+    type_cycle = ["concept", "method", "concept", "result", "concept", "method", "dataset", "concept"]
+    nodes = [{"id": f"n{i}", "label": lbl, "type": type_cycle[i % len(type_cycle)]} for i, lbl in enumerate(labels)]
+    # Connect each node to the next to form a chain with a hub
+    edges = []
+    for i in range(1, len(nodes)):
+        edges.append({"source": "n0", "target": f"n{i}", "label": "relates to"})
+    return {"nodes": nodes, "edges": edges}
+
+
 async def _extract_graph(session_id: str, chunks: list[str]) -> None:
     """Background task: extract knowledge graph nodes/edges from paper text via Nemotron."""
     from tools.nemotron import run_nemotron_reason, set_graph
@@ -273,23 +300,34 @@ async def _extract_graph(session_id: str, chunks: list[str]) -> None:
         sample = " ".join(words[:2000])
 
         prompt = (
-            "Extract 8-12 key concepts from this research paper text as JSON.\n"
-            "Return ONLY valid JSON in this exact format:\n"
-            '{"nodes": [{"id": "n1", "label": "Concept Name", "type": "concept"}], '
-            '"edges": [{"source": "n1", "target": "n2", "label": "relates to"}]}\n'
-            "Node types must be one of: concept, method, dataset, result\n"
-            "Include 8-12 nodes and meaningful edges between them.\n\n"
-            f"Paper text:\n{sample}"
+            "Extract 8-12 key concepts from the paper below.\n"
+            'Output ONLY this JSON (no other text):\n'
+            '{"nodes":[{"id":"n1","label":"Name","type":"concept"}],'
+            '"edges":[{"source":"n1","target":"n2","label":"relates to"}]}\n'
+            "Valid types: concept, method, dataset, result\n\n"
+            f"{sample}"
         )
-        result = await run_nemotron_reason({"prompt": prompt, "enable_thinking": False})
+        result = await run_nemotron_reason({
+            "prompt": prompt,
+            "enable_thinking": False,
+            "system": (
+                "You are a JSON API. Output ONLY a raw JSON object. "
+                "No markdown, no code fences, no explanation, no numbered lists. "
+                "Start your response with { and end with }."
+            ),
+        })
         raw = result["content"][0]["text"]
 
         graph_data = _parse_json_response(raw)
-        if graph_data and "nodes" in graph_data and "edges" in graph_data:
+        if not (graph_data and "nodes" in graph_data and "edges" in graph_data):
+            logger.warning(f"Graph JSON parse failed for {session_id}, trying prose fallback. Raw: {raw[:120]}")
+            graph_data = _graph_fallback_from_prose(raw)
+
+        if graph_data and graph_data.get("nodes"):
             set_graph(session_id, graph_data)
             logger.info(f"Graph extracted for session {session_id}: {len(graph_data.get('nodes', []))} nodes")
         else:
-            logger.warning(f"Graph extraction: could not parse JSON for session {session_id}. Raw: {raw[:200]}")
+            logger.warning(f"Graph extraction: could not build graph for session {session_id}")
     except Exception as e:
         logger.warning(f"Graph extraction failed for {session_id}: {e}")
 
@@ -393,6 +431,14 @@ async def websocket_endpoint(websocket: WebSocket, session_id: str):
                 async for chunk in parse_paper_pipeline(pdf_path, session_id, paper_id, paper_title):
                     await websocket.send_json(chunk)
                 await websocket.send_json({"type": "done"})
+
+            elif msg_type == "cancel":
+                from agent import get_session as _get_session
+                s = _get_session(session_id)
+                if s:
+                    s.cancel()
+                # Ack immediately; the done chunk will arrive from send_message
+                await websocket.send_json({"type": "pong"})
 
             elif msg_type == "ping":
                 await websocket.send_json({"type": "pong"})

@@ -68,6 +68,7 @@ interface AppState {
   setKnowledgeLevel: (level: KnowledgeLevel) => void
   setCurrentPage: (page: number) => void
   sendMessage: (content: string) => void
+  cancelMessage: () => void
   initSession: (upload: UploadResponse) => void
   addPaper: (file: File) => Promise<void>
   addFigure: (fig: Figure) => void
@@ -304,6 +305,26 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     wsRef.current.sendMessage(content)
   }, [pushMessage])
 
+  const cancelMessage = useCallback(() => {
+    // Tell backend to stop streaming
+    wsRef.current?.send({ type: 'cancel' })
+    // Immediately commit any partial stream text and reset UI
+    if (streamBufferRef.current.trim()) {
+      setMessages(prev => [...prev, {
+        id: `msg-${++msgIdRef.current}`,
+        role: 'assistant',
+        content: streamBufferRef.current,
+        type: 'text',
+        timestamp: Date.now(),
+      }])
+      streamBufferRef.current = ''
+      setCurrentStreamText('')
+    }
+    setIsThinking(false)
+    setIsParsing(false)
+    setParseMessage('')
+  }, [])
+
   const addFigure = useCallback((fig: Figure) => {
     setFigures(prev => [...prev, fig])
   }, [])
@@ -317,7 +338,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       sessionId, paperTitle, numPages, knowledgeLevel, wsConnected,
       isParsing, parseMessage, isThinking, messages, currentStreamText,
       pages, currentPage, figures, papers, graphData, summaryData, pageTexts, persona,
-      setKnowledgeLevel, setCurrentPage, sendMessage, initSession,
+      setKnowledgeLevel, setCurrentPage, sendMessage, cancelMessage, initSession,
       addPaper, addFigure, updateFigureAnalysis,
     }}>
       {children}

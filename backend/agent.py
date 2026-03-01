@@ -277,6 +277,7 @@ class PaperMentorSession:
         self._client: ClaudeSDKClient | None = None
         self._connected = False
         self._lock = asyncio.Lock()
+        self._cancel_flag = False
 
     def add_paper(self, paper_id: str, title: str, pdf_path: str, num_pages: int) -> None:
         """Register a paper in this session (multi-paper support)."""
@@ -314,9 +315,14 @@ class PaperMentorSession:
                 self._connected = False
                 self._client = None
 
+    def cancel(self) -> None:
+        """Signal the current streaming response to stop after the next chunk."""
+        self._cancel_flag = True
+
     async def send_message(self, message: str) -> AsyncGenerator[dict[str, Any], None]:
         """Send a message and yield streaming chunks as dicts."""
         async with self._lock:
+            self._cancel_flag = False  # reset before each new message
             try:
                 await self._ensure_connected()
             except Exception as e:
@@ -326,17 +332,28 @@ class PaperMentorSession:
 
             assert self._client is not None
 
+            cancelled = False
             try:
                 await self._client.query(message)
                 async for msg in self._client.receive_response():
+                    if self._cancel_flag:
+                        cancelled = True
+                        break
                     async for chunk in self._process_message(msg):
                         yield chunk
+                        if self._cancel_flag:
+                            cancelled = True
+                            break
             except Exception as e:
                 logger.error(f"Session {self.session_id} error: {e}", exc_info=True)
                 # Try to recover the connection on next call
                 self._connected = False
                 self._client = None
                 yield {"type": "error", "content": f"Agent error: {e}"}
+            finally:
+                if cancelled:
+                    self._cancel_flag = False
+                    yield {"type": "done", "cancelled": True}
 
     async def _process_message(self, msg: Any) -> AsyncGenerator[dict[str, Any], None]:
         """Convert SDK message types into frontend-friendly dicts."""

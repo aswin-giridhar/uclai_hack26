@@ -212,9 +212,14 @@ async def run_nemotron_reason(args: dict) -> dict:
     """Plain async function — callable directly without going through the MCP tool wrapper."""
     prompt = args["prompt"]
     enable_thinking = args.get("enable_thinking", True)
+    system = args.get("system")
+    messages: list[dict] = []
+    if system:
+        messages.append({"role": "system", "content": system})
+    messages.append({"role": "user", "content": prompt})
     payload: dict[str, Any] = {
         "model": NEMOTRON_REASON_MODEL,
-        "messages": [{"role": "user", "content": prompt}],
+        "messages": messages,
         "max_tokens": 2048,
         "temperature": 0.6,
     }
