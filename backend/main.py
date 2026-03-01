@@ -231,6 +231,37 @@ async def parse_paper_pipeline(pdf_path: str, session_id: str, paper_id: str = "
            "message": f"Ready! {len(all_chunks)} chunks indexed from {total_pages} pages."}
 
 
+def _parse_json_response(raw: str) -> dict | None:
+    """Robustly extract a JSON object from a model response.
+
+    Handles: plain JSON, markdown code fences (```json ... ```), and JSON
+    embedded in surrounding explanation text.
+    """
+    # 1. Try direct parse first
+    try:
+        return json.loads(raw.strip())
+    except json.JSONDecodeError:
+        pass
+
+    # 2. Strip markdown code fences
+    stripped = re.sub(r"```(?:json)?\s*", "", raw).strip().rstrip("`").strip()
+    try:
+        return json.loads(stripped)
+    except json.JSONDecodeError:
+        pass
+
+    # 3. Extract between first { and last }
+    start = raw.find("{")
+    end = raw.rfind("}")
+    if start != -1 and end != -1 and end > start:
+        try:
+            return json.loads(raw[start:end + 1])
+        except json.JSONDecodeError:
+            pass
+
+    return None
+
+
 async def _extract_graph(session_id: str, chunks: list[str]) -> None:
     """Background task: extract knowledge graph nodes/edges from paper text via Nemotron."""
     from tools.nemotron import run_nemotron_reason, set_graph
@@ -252,14 +283,12 @@ async def _extract_graph(session_id: str, chunks: list[str]) -> None:
         result = await run_nemotron_reason({"prompt": prompt, "enable_thinking": False})
         raw = result["content"][0]["text"]
 
-        # Extract JSON from the response
-        json_match = re.search(r'\{.*"nodes".*"edges".*\}', raw, re.DOTALL)
-        if json_match:
-            graph_data = json.loads(json_match.group())
+        graph_data = _parse_json_response(raw)
+        if graph_data and "nodes" in graph_data and "edges" in graph_data:
             set_graph(session_id, graph_data)
             logger.info(f"Graph extracted for session {session_id}: {len(graph_data.get('nodes', []))} nodes")
         else:
-            logger.warning(f"Graph extraction: could not parse JSON for session {session_id}")
+            logger.warning(f"Graph extraction: could not parse JSON for session {session_id}. Raw: {raw[:200]}")
     except Exception as e:
         logger.warning(f"Graph extraction failed for {session_id}: {e}")
 
@@ -285,13 +314,12 @@ async def _extract_summary(session_id: str, chunks: list[str], paper_title: str)
         result = await run_nemotron_reason({"prompt": prompt, "enable_thinking": False})
         raw = result["content"][0]["text"]
 
-        json_match = re.search(r'\{.*"tldr".*"contributions".*\}', raw, re.DOTALL)
-        if json_match:
-            summary_data = json.loads(json_match.group())
+        summary_data = _parse_json_response(raw)
+        if summary_data and "tldr" in summary_data:
             set_summary(session_id, summary_data)
             logger.info(f"Summary extracted for session {session_id}")
         else:
-            logger.warning(f"Summary extraction: could not parse JSON for session {session_id}")
+            logger.warning(f"Summary extraction: could not parse JSON for session {session_id}. Raw: {raw[:200]}")
     except Exception as e:
         logger.warning(f"Summary extraction failed for {session_id}: {e}")
 

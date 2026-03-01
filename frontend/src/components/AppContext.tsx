@@ -241,8 +241,16 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
 
     wsRef.current?.disconnect()
 
-    const pageList = await listPageImages(session_id)
-    setPages(pageList)
+    // Poll /api/pages until all pages are rendered (background task in server)
+    const pollPages = async () => {
+      let attempts = 0
+      const interval = setInterval(async () => {
+        const list = await listPageImages(session_id)
+        if (list.length > 0) setPages(list)
+        if (list.length >= num_pages || ++attempts > 30) clearInterval(interval)
+      }, 500)
+    }
+    pollPages()
 
     const ws = new PaperMentorWS(session_id)
     wsRef.current = ws
