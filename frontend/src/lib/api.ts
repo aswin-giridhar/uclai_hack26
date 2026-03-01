@@ -36,6 +36,19 @@ export interface PersonaData {
   knowledge_level: string
 }
 
+export interface SummaryData {
+  tldr: string
+  contributions: string[]
+  methodology: string
+  results: string
+  limitations: string
+}
+
+export interface PageText {
+  page: number
+  text: string
+}
+
 export interface ChatChunk {
   type: 'text' | 'thinking' | 'tool_use' | 'result' | 'done' | 'error' | 'level_set' | 'pong'
   content?: string
@@ -100,6 +113,38 @@ export async function getPersona(sessionId: string): Promise<PersonaData | null>
   const res = await fetch(`${BACKEND_URL}/api/persona/${sessionId}`)
   if (!res.ok) return null
   return res.json()
+}
+
+export async function getSummary(sessionId: string): Promise<SummaryData | null> {
+  const res = await fetch(`${BACKEND_URL}/api/summary/${sessionId}`)
+  if (!res.ok) return null
+  return res.json()
+}
+
+export async function getPageTexts(sessionId: string): Promise<PageText[]> {
+  const res = await fetch(`${BACKEND_URL}/api/text/${sessionId}`)
+  if (!res.ok) return []
+  const data = await res.json()
+  return data.pages ?? []
+}
+
+export async function exportStudyGuide(
+  sessionId: string,
+  messages: { role: string; content: string }[],
+): Promise<void> {
+  const res = await fetch(`${BACKEND_URL}/api/export/${sessionId}`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ messages }),
+  })
+  if (!res.ok) throw new Error('Export failed')
+  const blob = await res.blob()
+  const url = URL.createObjectURL(blob)
+  const a = document.createElement('a')
+  a.href = url
+  a.download = `study_guide.md`
+  a.click()
+  URL.revokeObjectURL(url)
 }
 
 export function getPageImageUrl(sessionId: string, pageFilename: string): string {

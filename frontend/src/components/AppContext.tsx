@@ -1,7 +1,7 @@
 'use client'
 
 import React, { createContext, useCallback, useContext, useRef, useState } from 'react'
-import { ChatChunk, GraphData, KnowledgeLevel, PaperMentorWS, PersonaData, UploadResponse, addPaperToSession, getGraph, getPersona, listPageImages } from '@/lib/api'
+import { ChatChunk, GraphData, KnowledgeLevel, PageText, PaperMentorWS, PersonaData, SummaryData, UploadResponse, addPaperToSession, getGraph, getPageTexts, getPersona, getSummary, listPageImages } from '@/lib/api'
 
 export interface ChatMessage {
   id: string
@@ -55,6 +55,12 @@ interface AppState {
   // Knowledge graph
   graphData: GraphData | null
 
+  // Auto summary
+  summaryData: SummaryData | null
+
+  // Page texts for highlight-to-chat
+  pageTexts: PageText[]
+
   // User persona
   persona: PersonaData | null
 
@@ -86,6 +92,8 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   const [figures, setFigures] = useState<Figure[]>([])
   const [papers, setPapers] = useState<PaperEntry[]>([])
   const [graphData, setGraphData] = useState<GraphData | null>(null)
+  const [summaryData, setSummaryData] = useState<SummaryData | null>(null)
+  const [pageTexts, setPageTexts] = useState<PageText[]>([])
   const [persona, setPersona] = useState<PersonaData | null>(null)
 
   const wsRef = useRef<PaperMentorWS | null>(null)
@@ -137,14 +145,19 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
           type: 'text',
           timestamp: Date.now(),
         })
-        // Fetch graph after a short delay (background extraction may still be running)
+        // Fetch graph + summary after delay (background tasks may still be running)
         setTimeout(async () => {
           const sid = sessionIdRef.current
-          if (sid) {
-            const graph = await getGraph(sid)
-            if (graph) setGraphData(graph)
-          }
-        }, 3000)
+          if (!sid) return
+          const [graph, summary, texts] = await Promise.all([
+            getGraph(sid),
+            getSummary(sid),
+            getPageTexts(sid),
+          ])
+          if (graph) setGraphData(graph)
+          if (summary) setSummaryData(summary)
+          if (texts.length) setPageTexts(texts)
+        }, 4000)
         break
 
       case 'result':
@@ -200,6 +213,8 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     setFigures([])
     setCurrentPage(0)
     setGraphData(null)
+    setSummaryData(null)
+    setPageTexts([])
     setPersona(null)
     setPapers([{ id: paper_id, title, numPages: num_pages }])
     streamBufferRef.current = ''
@@ -273,7 +288,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     <AppContext.Provider value={{
       sessionId, paperTitle, numPages, knowledgeLevel, wsConnected,
       isParsing, parseMessage, isThinking, messages, currentStreamText,
-      pages, currentPage, figures, papers, graphData, persona,
+      pages, currentPage, figures, papers, graphData, summaryData, pageTexts, persona,
       setKnowledgeLevel, setCurrentPage, sendMessage, initSession,
       addPaper, addFigure, updateFigureAnalysis,
     }}>

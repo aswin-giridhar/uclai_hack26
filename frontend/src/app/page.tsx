@@ -9,19 +9,141 @@ import { KnowledgeGraph } from '@/components/KnowledgeGraph'
 import { LevelSelector } from '@/components/LevelSelector'
 import { PaperViewer } from '@/components/PaperViewer'
 import { QuizMode } from '@/components/QuizMode'
+import { SummaryPanel } from '@/components/SummaryPanel'
+import { exportStudyGuide } from '@/lib/api'
 
-type Tab = 'paper' | 'figures' | 'quiz' | 'graph'
+type Tab = 'paper' | 'figures' | 'quiz' | 'graph' | 'summary'
 
 const TABS: { id: Tab; label: string; icon: string }[] = [
   { id: 'paper',   label: 'Paper',   icon: '📑' },
+  { id: 'summary', label: 'Summary', icon: '✦'  },
   { id: 'figures', label: 'Figures', icon: '🖼️' },
   { id: 'quiz',    label: 'Quiz',    icon: '🧩' },
   { id: 'graph',   label: 'Graph',   icon: '🕸️' },
 ]
 
+function PersonaModal({ onClose }: { onClose: () => void }) {
+  const { persona, papers } = useApp()
+  if (!persona) return null
+  return (
+    <div
+      onClick={onClose}
+      style={{
+        position: 'fixed', inset: 0, zIndex: 100,
+        background: 'rgba(0,0,0,.6)', display: 'flex',
+        alignItems: 'center', justifyContent: 'center',
+      }}
+    >
+      <div
+        onClick={e => e.stopPropagation()}
+        style={{
+          width: 360, borderRadius: 14,
+          border: '1px solid var(--border)',
+          background: 'var(--surface)',
+          boxShadow: '0 24px 64px rgba(0,0,0,.6)',
+          overflow: 'hidden',
+        }}
+      >
+        {/* Header */}
+        <div style={{
+          padding: '14px 18px',
+          borderBottom: '1px solid var(--border)',
+          background: 'var(--surface-2)',
+          display: 'flex', alignItems: 'center', justifyContent: 'space-between',
+        }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+            <div style={{
+              width: 28, height: 28, borderRadius: 8,
+              background: 'linear-gradient(135deg, var(--ai) 0%, var(--ai-2) 100%)',
+              display: 'flex', alignItems: 'center', justifyContent: 'center',
+              fontSize: '13px', color: '#fff', fontWeight: 700,
+            }}>
+              {persona.interaction_count}
+            </div>
+            <span style={{ color: 'var(--text)', fontSize: '14px', fontWeight: 500 }}>Learner Profile</span>
+          </div>
+          <button onClick={onClose} style={{
+            background: 'none', border: 'none', color: 'var(--text-3)',
+            cursor: 'pointer', fontSize: '16px', lineHeight: 1,
+          }}>✕</button>
+        </div>
+
+        {/* Body */}
+        <div style={{ padding: '16px 18px', display: 'flex', flexDirection: 'column', gap: 14 }}>
+          {/* Stats row */}
+          <div style={{ display: 'flex', gap: 8 }}>
+            {[
+              { label: 'Interactions', value: persona.interaction_count },
+              { label: 'Papers read', value: persona.papers_read.length },
+              { label: 'Topics seen', value: persona.recent_topics.length },
+            ].map(s => (
+              <div key={s.label} style={{
+                flex: 1, padding: '10px', borderRadius: 8,
+                background: 'var(--surface-2)', border: '1px solid var(--border)',
+                textAlign: 'center',
+              }}>
+                <div style={{ fontSize: '20px', fontWeight: 700, color: 'var(--ai)', fontFamily: 'JetBrains Mono, monospace' }}>
+                  {s.value}
+                </div>
+                <div style={{ fontSize: '10px', color: 'var(--text-3)', marginTop: 2 }}>{s.label}</div>
+              </div>
+            ))}
+          </div>
+
+          {/* Level */}
+          <div>
+            <div style={{ fontSize: '11px', color: 'var(--text-3)', marginBottom: 5, textTransform: 'uppercase', letterSpacing: '.06em' }}>Knowledge Level</div>
+            <div style={{
+              display: 'inline-block', padding: '3px 10px', borderRadius: 6,
+              background: 'rgba(232,148,90,.1)', border: '1px solid rgba(232,148,90,.3)',
+              color: 'var(--accent)', fontSize: '12px', fontWeight: 500,
+            }}>
+              {persona.knowledge_level}
+            </div>
+          </div>
+
+          {/* Papers read */}
+          {persona.papers_read.length > 0 && (
+            <div>
+              <div style={{ fontSize: '11px', color: 'var(--text-3)', marginBottom: 6, textTransform: 'uppercase', letterSpacing: '.06em' }}>Papers in Session</div>
+              <div style={{ display: 'flex', flexWrap: 'wrap', gap: 5 }}>
+                {persona.papers_read.map((p, i) => (
+                  <span key={i} style={{
+                    padding: '3px 8px', borderRadius: 6, fontSize: '11px',
+                    background: 'var(--surface-2)', border: '1px solid var(--border)',
+                    color: 'var(--text-2)',
+                  }}>{p}</span>
+                ))}
+              </div>
+            </div>
+          )}
+
+          {/* Recent topics */}
+          {persona.recent_topics.length > 0 && (
+            <div>
+              <div style={{ fontSize: '11px', color: 'var(--text-3)', marginBottom: 6, textTransform: 'uppercase', letterSpacing: '.06em' }}>Topics Explored</div>
+              <div style={{ display: 'flex', flexWrap: 'wrap', gap: 5 }}>
+                {persona.recent_topics.map((t, i) => (
+                  <span key={i} style={{
+                    padding: '3px 8px', borderRadius: 6, fontSize: '11px',
+                    background: 'var(--ai-glow)', border: '1px solid rgba(139,126,248,.2)',
+                    color: 'var(--ai)',
+                  }}>{t}</span>
+                ))}
+              </div>
+            </div>
+          )}
+        </div>
+      </div>
+    </div>
+  )
+}
+
 function MainLayout() {
-  const { sessionId, paperTitle, wsConnected, isParsing, parseMessage, papers, persona, addPaper, knowledgeLevel } = useApp()
+  const { sessionId, paperTitle, wsConnected, isParsing, parseMessage, papers, persona, messages, addPaper, knowledgeLevel } = useApp()
   const [tab, setTab] = useState<Tab>('paper')
+  const [showPersona, setShowPersona] = useState(false)
+  const [exporting, setExporting] = useState(false)
   const fileInputRef = useRef<HTMLInputElement>(null)
 
   const handleAddPaper = async (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -31,6 +153,19 @@ function MainLayout() {
     await addPaper(file)
   }
 
+  const handleExport = async () => {
+    if (!sessionId || exporting) return
+    setExporting(true)
+    try {
+      const exportMsgs = messages
+        .filter(m => m.type === 'text')
+        .map(m => ({ role: m.role, content: m.content }))
+      await exportStudyGuide(sessionId, exportMsgs)
+    } finally {
+      setExporting(false)
+    }
+  }
+
   if (!sessionId) return <FileUpload />
 
   return (
@@ -38,6 +173,7 @@ function MainLayout() {
       display: 'flex', flexDirection: 'column',
       height: '100vh', background: 'var(--bg)', overflow: 'hidden',
     }}>
+      {showPersona && <PersonaModal onClose={() => setShowPersona(false)} />}
 
       {/* ── Top bar ────────────────────────────────── */}
       <header style={{
@@ -107,31 +243,47 @@ function MainLayout() {
           </button>
         </div>
 
-        {/* Persona pills */}
+        {/* Persona avatar button */}
         {persona && persona.interaction_count > 0 && (
-          <div style={{ display: 'flex', gap: 4, alignItems: 'center', flexShrink: 0 }}>
-            <span style={{
-              padding: '2px 7px', borderRadius: 6,
+          <button
+            onClick={() => setShowPersona(true)}
+            title="View your learner profile"
+            style={{
+              display: 'flex', alignItems: 'center', gap: 6, flexShrink: 0,
+              padding: '3px 9px', borderRadius: 8,
+              border: '1px solid rgba(139,126,248,.25)',
               background: 'var(--ai-glow)',
-              border: '1px solid rgba(139,126,248,.2)',
-              color: 'var(--ai)', fontSize: '10px',
-              whiteSpace: 'nowrap',
-            }}>
+              color: 'var(--ai)', fontSize: '11px',
+              cursor: 'pointer', fontFamily: 'inherit', transition: 'all .14s',
+            }}
+            onMouseEnter={e => (e.currentTarget as HTMLElement).style.background = 'rgba(139,126,248,.15)'}
+            onMouseLeave={e => (e.currentTarget as HTMLElement).style.background = 'var(--ai-glow)'}
+          >
+            <span style={{ fontWeight: 700, fontFamily: 'JetBrains Mono, monospace' }}>
               #{persona.interaction_count}
             </span>
-            {persona.recent_topics.slice(-2).map((t, i) => (
-              <span key={i} style={{
-                padding: '2px 7px', borderRadius: 6,
-                background: 'rgba(139,126,248,.06)',
-                border: '1px solid rgba(139,126,248,.15)',
-                color: 'var(--text-3)', fontSize: '10px',
-                whiteSpace: 'nowrap',
-              }}>
-                {t}
-              </span>
-            ))}
-          </div>
+            <span style={{ opacity: .7 }}>Profile</span>
+          </button>
         )}
+
+        {/* Export study guide */}
+        <button
+          onClick={handleExport}
+          disabled={exporting || !sessionId}
+          title="Export session as study guide"
+          style={{
+            padding: '5px 11px', borderRadius: 8, flexShrink: 0,
+            border: '1px solid var(--border)',
+            background: 'transparent',
+            color: exporting ? 'var(--text-3)' : 'var(--text-3)',
+            fontSize: '12px', cursor: exporting ? 'default' : 'pointer',
+            fontFamily: 'inherit', transition: 'all .14s',
+          }}
+          onMouseEnter={e => { if (!exporting) { (e.currentTarget as HTMLElement).style.borderColor = 'var(--border-2)'; (e.currentTarget as HTMLElement).style.color = 'var(--text-2)' } }}
+          onMouseLeave={e => { (e.currentTarget as HTMLElement).style.borderColor = 'var(--border)'; (e.currentTarget as HTMLElement).style.color = 'var(--text-3)' }}
+        >
+          {exporting ? '⏳ Generating…' : '↓ Export'}
+        </button>
 
         {/* Status */}
         <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexShrink: 0 }}>
@@ -235,6 +387,7 @@ function MainLayout() {
           {/* Tab content */}
           <div style={{ flex: 1, overflow: 'hidden' }}>
             {tab === 'paper'   && <PaperViewer />}
+            {tab === 'summary' && <SummaryPanel />}
             {tab === 'figures' && <FigurePanel />}
             {tab === 'quiz'    && <QuizMode />}
             {tab === 'graph'   && <KnowledgeGraph />}

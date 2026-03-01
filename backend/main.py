@@ -8,13 +8,13 @@ import uuid
 from contextlib import asynccontextmanager
 from typing import AsyncGenerator, Any
 
-from fastapi import FastAPI, File, Form, HTTPException, UploadFile, WebSocket, WebSocketDisconnect
+from fastapi import Body, FastAPI, File, Form, HTTPException, UploadFile, WebSocket, WebSocketDisconnect
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, JSONResponse
 
 from agent import cleanup_session, get_or_create_session, get_session
 from config import PARSED_DIR, UPLOAD_DIR
-from tools.nemotron import _vector_store, get_graph, run_nemotron_embed
+from tools.nemotron import _vector_store, get_graph, get_page_texts, get_summary, run_nemotron_embed, set_page_texts
 from tools.paper import chunk_text, extract_text_direct, image_to_base64, pdf_to_page_images
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s – %(message)s")
@@ -211,8 +211,12 @@ async def parse_paper_pipeline(pdf_path: str, session_id: str, paper_id: str = "
     ])
     logger.info(f"Session {session_id}: indexed {len(all_chunks)} chunks from {total_pages} pages (paper_id={paper_id})")
 
-    # Step 5: kick off graph extraction in background (first paper only or all papers)
+    # Store full page texts for the highlight-to-chat feature
+    set_page_texts(session_id, pages)
+
+    # Step 5: kick off background tasks (graph + summary)
     asyncio.create_task(_extract_graph(session_id, all_chunks))
+    asyncio.create_task(_extract_summary(session_id, all_chunks, paper_title))
 
     yield {"type": "parse_done",
            "chunks": len(all_chunks),
@@ -252,6 +256,38 @@ async def _extract_graph(session_id: str, chunks: list[str]) -> None:
             logger.warning(f"Graph extraction: could not parse JSON for session {session_id}")
     except Exception as e:
         logger.warning(f"Graph extraction failed for {session_id}: {e}")
+
+
+async def _extract_summary(session_id: str, chunks: list[str], paper_title: str) -> None:
+    """Background task: generate structured paper summary via Nemotron reasoning."""
+    from tools.nemotron import run_nemotron_reason, set_summary
+    try:
+        combined = " ".join(chunks)
+        words = combined.split()
+        sample = " ".join(words[:3000])
+
+        prompt = (
+            f'Analyze this research paper titled "{paper_title}" and return a structured summary as JSON.\n'
+            "Return ONLY valid JSON in this exact format (no markdown, no explanation):\n"
+            '{"tldr": "2-3 sentence plain-English summary", '
+            '"contributions": ["contribution 1", "contribution 2", "contribution 3"], '
+            '"methodology": "paragraph describing the approach and methods", '
+            '"results": "paragraph describing key quantitative and qualitative results", '
+            '"limitations": "paragraph describing limitations and future work"}\n\n'
+            f"Paper text:\n{sample}"
+        )
+        result = await run_nemotron_reason({"prompt": prompt, "enable_thinking": False})
+        raw = result["content"][0]["text"]
+
+        json_match = re.search(r'\{.*"tldr".*"contributions".*\}', raw, re.DOTALL)
+        if json_match:
+            summary_data = json.loads(json_match.group())
+            set_summary(session_id, summary_data)
+            logger.info(f"Summary extracted for session {session_id}")
+        else:
+            logger.warning(f"Summary extraction: could not parse JSON for session {session_id}")
+    except Exception as e:
+        logger.warning(f"Summary extraction failed for {session_id}: {e}")
 
 
 # ---------------------------------------------------------------------------
@@ -356,6 +392,88 @@ async def get_graph_endpoint(session_id: str):
     if not data:
         raise HTTPException(status_code=404, detail="Graph not ready yet")
     return JSONResponse(data)
+
+
+# ---------------------------------------------------------------------------
+# Summary endpoint
+# ---------------------------------------------------------------------------
+
+@app.get("/api/summary/{session_id}")
+async def get_summary_endpoint(session_id: str):
+    from tools.nemotron import get_summary
+    data = get_summary(session_id)
+    if not data:
+        raise HTTPException(status_code=404, detail="Summary not ready yet")
+    return JSONResponse(data)
+
+
+# ---------------------------------------------------------------------------
+# Page text endpoint (for highlight-to-chat)
+# ---------------------------------------------------------------------------
+
+@app.get("/api/text/{session_id}")
+async def get_text_endpoint(session_id: str):
+    texts = get_page_texts(session_id)
+    return JSONResponse({"pages": texts})
+
+
+# ---------------------------------------------------------------------------
+# Export study guide
+# ---------------------------------------------------------------------------
+
+@app.post("/api/export/{session_id}")
+async def export_study_guide(session_id: str, body: dict = Body(...)):
+    """Generate a markdown study guide from conversation history + session data."""
+    from tools.nemotron import get_summary, run_nemotron_reason
+    session = get_session(session_id)
+    if not session:
+        raise HTTPException(status_code=404, detail="Session not found")
+
+    messages = body.get("messages", [])
+    graph = get_graph(session_id) or {}
+    summary = get_summary(session_id) or {}
+    persona = session.persona
+    paper_title = session.paper_title
+
+    # Build context for Nemotron
+    msg_lines = []
+    for m in messages[-30:]:  # last 30 messages
+        role = "User" if m.get("role") == "user" else "PaperMentor"
+        msg_lines.append(f"{role}: {m.get('content', '')[:300]}")
+    conversation_excerpt = "\n".join(msg_lines)
+
+    graph_concepts = ", ".join(n.get("label", "") for n in graph.get("nodes", []))
+    tldr = summary.get("tldr", "")
+    contributions = "\n".join(f"- {c}" for c in summary.get("contributions", []))
+
+    prompt = (
+        f'Create a comprehensive study guide for "{paper_title}" based on a learning session.\n\n'
+        f"Paper TL;DR: {tldr}\n"
+        f"Key contributions:\n{contributions}\n"
+        f"Concepts explored: {graph_concepts}\n"
+        f"Learner interactions: {persona.interaction_count}\n"
+        f"Recent topics discussed: {', '.join(persona.concepts_mentioned[-10:])}\n\n"
+        f"Conversation excerpt:\n{conversation_excerpt}\n\n"
+        "Generate a Markdown study guide with these sections:\n"
+        "# Study Guide: [Paper Title]\n"
+        "## TL;DR\n"
+        "## Key Concepts\n"
+        "## What You Explored\n"
+        "## Key Takeaways\n"
+        "## Recommended Next Steps\n\n"
+        "Make it personal to what the learner actually discussed. Use bullet points. Be concise."
+    )
+
+    result = await run_nemotron_reason({"prompt": prompt, "enable_thinking": False})
+    markdown = result["content"][0]["text"]
+
+    from fastapi.responses import Response as StreamResponse
+    safe_title = paper_title.replace(" ", "_")[:40]
+    return StreamResponse(
+        content=markdown,
+        media_type="text/markdown",
+        headers={"Content-Disposition": f'attachment; filename="study_guide_{safe_title}.md"'},
+    )
 
 
 # ---------------------------------------------------------------------------

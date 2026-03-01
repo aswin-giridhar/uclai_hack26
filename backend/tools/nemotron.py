@@ -76,6 +76,36 @@ def set_graph(session_id: str, data: dict) -> None:
     _graph_store[session_id] = data
 
 
+# ---------------------------------------------------------------------------
+# In-memory page text store  {session_id: [{page, text}]}
+# ---------------------------------------------------------------------------
+
+_text_store: dict[str, list[dict]] = {}
+
+
+def get_page_texts(session_id: str) -> list[dict]:
+    return _text_store.get(session_id, [])
+
+
+def set_page_texts(session_id: str, texts: list[dict]) -> None:
+    _text_store[session_id] = texts
+
+
+# ---------------------------------------------------------------------------
+# In-memory summary store  {session_id: {tldr, contributions, methodology, results, limitations}}
+# ---------------------------------------------------------------------------
+
+_summary_store: dict[str, dict] = {}
+
+
+def get_summary(session_id: str) -> dict | None:
+    return _summary_store.get(session_id)
+
+
+def set_summary(session_id: str, data: dict) -> None:
+    _summary_store[session_id] = data
+
+
 def _cosine_sim(a: list[float], b: list[float]) -> float:
     dot = sum(x * y for x, y in zip(a, b))
     norm_a = math.sqrt(sum(x * x for x in a))
