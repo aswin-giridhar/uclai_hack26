@@ -20,8 +20,8 @@ def pdf_to_page_images(pdf_path: str, output_dir: str, session_id: str) -> list[
     """
     try:
         from pdf2image import convert_from_path
-    except ImportError:
-        logger.error("pdf2image not installed. Run: pip install pdf2image")
+    except ImportError as e:
+        logger.error(f"pdf2image import failed: {e}. Run: pip install pdf2image")
         return []
 
     session_dir = os.path.join(output_dir, session_id)

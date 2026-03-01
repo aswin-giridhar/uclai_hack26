@@ -5,53 +5,149 @@ import ReactMarkdown from 'react-markdown'
 import remarkGfm from 'remark-gfm'
 import { useApp, type ChatMessage } from './AppContext'
 
-/* ── Tool name → label + icon ─────────────────────── */
-const TOOL_META: Record<string, { label: string; icon: string }> = {
-  nemotron_parse_page:       { label: 'Parsing page with Nemotron-Parse',   icon: '⬡' },
-  nemotron_analyze_figure:   { label: 'Analyzing figure (Nemotron Vision)',  icon: '◈' },
-  nemotron_reason:           { label: 'Chain-of-thought reasoning',          icon: '◎' },
-  nemotron_embed:            { label: 'Generating embeddings',               icon: '⬡' },
-  nemotron_rerank:           { label: 'Reranking results',                   icon: '≡' },
-  store_and_search_paper:    { label: 'Searching knowledge base',            icon: '⊙' },
-  search_semantic_scholar:   { label: 'Searching Semantic Scholar',          icon: '◻' },
-  fetch_arxiv_metadata:      { label: 'Fetching arXiv metadata',             icon: '◻' },
-  WebSearch:                 { label: 'Searching the web',                   icon: '⊕' },
-  WebFetch:                  { label: 'Reading web page',                    icon: '⊕' },
-  Bash:                      { label: 'Running command',                     icon: '▶' },
-  Read:                      { label: 'Reading file',                        icon: '▷' },
+/* ── Tool metadata ────────────────────────────────── */
+const TOOL_META: Record<string, { label: string; icon: string; agent: string }> = {
+  nemotron_parse_page:     { label: 'Parsing page',           icon: '⬡', agent: 'Parser'         },
+  nemotron_analyze_figure: { label: 'Analyzing figure',       icon: '◈', agent: 'Figure Analyst'  },
+  nemotron_reason:         { label: 'Reasoning',              icon: '◎', agent: 'Nemotron-9B'     },
+  nemotron_embed:          { label: 'Embedding text',         icon: '⬡', agent: 'Embedder'        },
+  nemotron_rerank:         { label: 'Reranking results',      icon: '≡', agent: 'Reranker'        },
+  store_and_search_paper:  { label: 'Knowledge base',         icon: '⊙', agent: 'Vector Store'    },
+  search_semantic_scholar: { label: 'Semantic Scholar',       icon: '◻', agent: 'Knowledge Linker'},
+  fetch_arxiv_metadata:    { label: 'arXiv lookup',           icon: '◻', agent: 'Knowledge Linker'},
+  WebSearch:               { label: 'Web search',             icon: '⊕', agent: 'Web'             },
+  WebFetch:                { label: 'Reading URL',            icon: '⊕', agent: 'Web'             },
+  Bash:                    { label: 'Running command',        icon: '▶', agent: 'Shell'           },
+  Read:                    { label: 'Reading file',           icon: '▷', agent: 'Shell'           },
 }
 
-/* ── Tool badge ───────────────────────────────────── */
-function ToolBadge({ tool, content }: { tool?: string; content: string }) {
-  const meta = tool ? TOOL_META[tool] : null
-  const label = meta?.label ?? content
-  const icon  = meta?.icon ?? '◈'
+/* ── Group consecutive tool_use messages ─────────── */
+type MsgItem = ChatMessage | { kind: 'tool_group'; tools: ChatMessage[]; id: string }
+
+function groupMessages(messages: ChatMessage[]): MsgItem[] {
+  const result: MsgItem[] = []
+  let i = 0
+  while (i < messages.length) {
+    if (messages[i].type === 'tool_use') {
+      const group: ChatMessage[] = []
+      while (i < messages.length && messages[i].type === 'tool_use') {
+        group.push(messages[i++])
+      }
+      result.push({ kind: 'tool_group', tools: group, id: group[0].id })
+    } else {
+      result.push(messages[i++])
+    }
+  }
+  return result
+}
+
+/* ── Tool group (collapsible) ─────────────────────── */
+function ToolGroup({ tools }: { tools: ChatMessage[] }) {
+  const [open, setOpen] = useState(false)
+
+  // Pick a label for the collapsed header: last tool's friendly name
+  const last = tools[tools.length - 1]
+  const lastMeta = last.tool ? TOOL_META[last.tool] : null
+  const summary = tools.length === 1
+    ? (lastMeta?.label ?? last.content)
+    : `${tools.length} steps · last: ${lastMeta?.label ?? last.tool ?? 'tool'}`
+
+  // Detect primary agent from tool names
+  const agents = [...new Set(tools.map(t => (t.tool ? TOOL_META[t.tool]?.agent : null)).filter(Boolean))]
+  const agentLabel = agents.length === 1 ? agents[0] : 'Agent'
 
   return (
-    <div className="animate-fade-up" style={{
-      display: 'inline-flex', alignItems: 'center', gap: 8,
-      padding: '5px 12px 5px 10px',
-      margin: '3px 0',
-      background: 'var(--surface-2)',
-      border: '1px solid var(--border)',
-      borderLeft: '2px solid var(--ai)',
-      borderRadius: 8,
-      fontSize: '12px',
-      color: 'var(--text-3)',
-    }}>
-      {/* spinner */}
-      <div style={{
-        width: 12, height: 12,
-        border: '1.5px solid var(--border-2)',
-        borderTopColor: 'var(--ai)',
-        borderRadius: '50%',
-        flexShrink: 0,
-        animation: 'spin-smooth 1.1s linear infinite',
-      }} />
-      <span style={{ fontFamily: 'JetBrains Mono, monospace', fontSize: '11px', color: 'var(--ai)', marginRight: 2 }}>
-        {icon}
-      </span>
-      <span>{label}</span>
+    <div className="animate-fade-up" style={{ margin: '6px 0' }}>
+      <button
+        onClick={() => setOpen(o => !o)}
+        style={{
+          display: 'flex', alignItems: 'center', gap: 8,
+          padding: '6px 12px 6px 10px',
+          background: 'var(--surface-2)',
+          border: '1px solid var(--border)',
+          borderLeft: `2px solid var(--ai)`,
+          borderRadius: open ? '8px 8px 0 0' : 8,
+          fontSize: '12px', color: 'var(--text-3)',
+          cursor: 'pointer', width: '100%', textAlign: 'left',
+          fontFamily: 'inherit', transition: 'background .15s',
+        }}
+        onMouseEnter={e => (e.currentTarget as HTMLElement).style.background = 'var(--surface-3)'}
+        onMouseLeave={e => (e.currentTarget as HTMLElement).style.background = 'var(--surface-2)'}
+      >
+        {/* Spinner or done icon */}
+        <div style={{
+          width: 12, height: 12, flexShrink: 0,
+          border: '1.5px solid var(--border-2)',
+          borderTopColor: 'var(--ai)',
+          borderRadius: '50%',
+          animation: 'spin-smooth 1.1s linear infinite',
+        }} />
+
+        {/* Agent chip */}
+        <span style={{
+          padding: '1px 7px', borderRadius: 4,
+          background: 'var(--ai-glow)',
+          border: '1px solid rgba(139,126,248,.25)',
+          color: 'var(--ai)', fontSize: '10px',
+          fontFamily: 'JetBrains Mono, monospace',
+          flexShrink: 0,
+        }}>
+          {agentLabel}
+        </span>
+
+        {/* Summary */}
+        <span style={{ flex: 1, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+          {summary}
+        </span>
+
+        {/* Toggle */}
+        <span style={{
+          color: 'var(--text-3)', fontSize: '10px',
+          transform: open ? 'rotate(180deg)' : 'none',
+          transition: 'transform .2s',
+          flexShrink: 0,
+        }}>▾</span>
+      </button>
+
+      {/* Expanded list */}
+      {open && (
+        <div style={{
+          borderLeft: '2px solid var(--ai)',
+          borderRight: '1px solid var(--border)',
+          borderBottom: '1px solid var(--border)',
+          borderRadius: '0 0 8px 8px',
+          background: 'var(--surface)',
+          overflow: 'hidden',
+        }}>
+          {tools.map((t, idx) => {
+            const meta = t.tool ? TOOL_META[t.tool] : null
+            return (
+              <div key={t.id} style={{
+                display: 'flex', alignItems: 'center', gap: 8,
+                padding: '5px 12px',
+                borderTop: idx > 0 ? '1px solid var(--border)' : 'none',
+                fontSize: '12px',
+              }}>
+                <span style={{
+                  color: 'var(--ai)', fontFamily: 'JetBrains Mono, monospace', fontSize: '11px',
+                  width: 16, textAlign: 'center', flexShrink: 0,
+                }}>
+                  {meta?.icon ?? '◈'}
+                </span>
+                <span style={{ color: 'var(--text-3)', flex: 1 }}>
+                  {meta?.label ?? t.content}
+                </span>
+                <span style={{
+                  color: 'var(--text-3)', fontSize: '10px', opacity: .5,
+                  fontFamily: 'JetBrains Mono, monospace',
+                }}>
+                  #{idx + 1}
+                </span>
+              </div>
+            )
+          })}
+        </div>
+      )}
     </div>
   )
 }
@@ -61,16 +157,13 @@ function UserBubble({ content }: { content: string }) {
   return (
     <div className="animate-fade-up" style={{ display: 'flex', justifyContent: 'flex-end', margin: '8px 0' }}>
       <div style={{
-        maxWidth: '78%',
-        padding: '10px 15px',
+        maxWidth: '78%', padding: '10px 15px',
         background: 'var(--surface-3)',
         borderRadius: '14px 14px 3px 14px',
         border: '1px solid var(--border-2)',
         borderRight: '2px solid var(--accent)',
-        color: 'var(--text)',
-        fontSize: '14px',
-        lineHeight: 1.55,
-        whiteSpace: 'pre-wrap',
+        color: 'var(--text)', fontSize: '14px',
+        lineHeight: 1.55, whiteSpace: 'pre-wrap',
       }}>
         {content}
       </div>
@@ -81,28 +174,25 @@ function UserBubble({ content }: { content: string }) {
 /* ── AI message ───────────────────────────────────── */
 function AiBubble({ content, streaming }: { content: string; streaming?: boolean }) {
   return (
-    <div className="animate-fade-up" style={{ display: 'flex', gap: 10, margin: '8px 0', alignItems: 'flex-start' }}>
-      {/* Avatar */}
+    <div className="animate-fade-up" style={{
+      display: 'flex', gap: 10, margin: '8px 0', alignItems: 'flex-start',
+    }}>
       <div style={{
         width: 26, height: 26, borderRadius: 8, flexShrink: 0,
         background: 'linear-gradient(135deg, var(--ai) 0%, var(--ai-2) 100%)',
         display: 'flex', alignItems: 'center', justifyContent: 'center',
         fontSize: '11px', color: '#fff', fontWeight: 600,
-        boxShadow: '0 2px 8px var(--ai-glow)',
-        marginTop: 2,
+        boxShadow: '0 2px 8px var(--ai-glow)', marginTop: 2,
       }}>
         PM
       </div>
       <div style={{
-        maxWidth: '84%',
-        padding: '11px 15px',
+        maxWidth: '84%', padding: '11px 15px',
         background: 'var(--surface)',
         borderRadius: '3px 14px 14px 14px',
         border: '1px solid var(--border)',
         borderLeft: '2px solid var(--ai)',
-        color: 'var(--text-2)',
-        fontSize: '14px',
-        lineHeight: 1.6,
+        color: 'var(--text-2)', fontSize: '14px', lineHeight: 1.6,
       }}>
         <div className="prose prose-sm max-w-none">
           <ReactMarkdown remarkPlugins={[remarkGfm]}>{content}</ReactMarkdown>
@@ -169,9 +259,7 @@ function Chip({ text, onClick }: { text: string; onClick: () => void }) {
         border: '1px solid var(--border-2)',
         background: 'var(--surface)',
         color: 'var(--text-3)', fontSize: '12px',
-        cursor: 'pointer', transition: 'all .15s',
-        fontFamily: 'inherit', textAlign: 'left',
-        whiteSpace: 'nowrap',
+        cursor: 'pointer', fontFamily: 'inherit', textAlign: 'left',
       }}
       onMouseEnter={e => {
         (e.currentTarget as HTMLElement).style.borderColor = 'var(--accent)'
@@ -187,7 +275,7 @@ function Chip({ text, onClick }: { text: string; onClick: () => void }) {
   )
 }
 
-/* ── Main component ───────────────────────────────── */
+/* ── Main ─────────────────────────────────────────── */
 export function ChatInterface() {
   const { messages, currentStreamText, isThinking, isParsing, sendMessage, sessionId } = useApp()
   const [input, setInput] = useState('')
@@ -213,6 +301,8 @@ export function ChatInterface() {
     el.style.height = `${Math.min(el.scrollHeight, 128)}px`
   }
 
+  const grouped = groupMessages(messages)
+
   const suggestions = [
     'Explain the main contribution',
     'What methods are used?',
@@ -223,29 +313,26 @@ export function ChatInterface() {
   return (
     <div style={{ display: 'flex', flexDirection: 'column', height: '100%', background: 'var(--bg)' }}>
 
-      {/* ── Status bar ─────────────────────────────── */}
+      {/* Status bar */}
       <div style={{
         display: 'flex', alignItems: 'center', gap: 8,
         padding: '9px 16px',
         borderBottom: '1px solid var(--border)',
-        background: 'var(--surface)',
-        flexShrink: 0,
+        background: 'var(--surface)', flexShrink: 0,
       }}>
         <div style={{
           width: 6, height: 6, borderRadius: '50%',
           background: isBusy ? 'var(--amber)' : 'var(--green)',
           boxShadow: isBusy ? '0 0 6px var(--amber)' : '0 0 6px rgba(74,222,128,.5)',
-          animation: isBusy ? 'pulse-glow 1.5s ease-in-out infinite' : 'none',
         }} />
         <span style={{ color: 'var(--text-3)', fontSize: '12px' }}>
           {isParsing ? 'Parsing paper…' : isThinking ? 'Thinking…' : 'Ready'}
         </span>
       </div>
 
-      {/* ── Messages ───────────────────────────────── */}
+      {/* Messages */}
       <div style={{ flex: 1, overflowY: 'auto', padding: '16px' }}>
-
-        {messages.length === 0 && !isParsing && (
+        {grouped.length === 0 && !isParsing && (
           <div style={{
             display: 'flex', flexDirection: 'column',
             alignItems: 'center', justifyContent: 'center',
@@ -253,25 +340,24 @@ export function ChatInterface() {
           }}>
             {sessionId ? (
               <>
-                <p style={{ color: 'var(--text-3)', fontSize: '13px' }}>
-                  Paper is ready — ask me anything
-                </p>
+                <p style={{ color: 'var(--text-3)', fontSize: '13px' }}>Paper is ready — ask me anything</p>
                 <div style={{ display: 'flex', flexWrap: 'wrap', gap: 7, justifyContent: 'center', maxWidth: 360 }}>
                   {suggestions.map(s => <Chip key={s} text={s} onClick={() => sendMessage(s)} />)}
                 </div>
               </>
             ) : (
-              <p style={{ color: 'var(--text-3)', fontSize: '13px' }}>
-                Upload a PDF to get started
-              </p>
+              <p style={{ color: 'var(--text-3)', fontSize: '13px' }}>Upload a PDF to get started</p>
             )}
           </div>
         )}
 
-        {messages.map(msg => {
-          if (msg.role === 'user')      return <UserBubble key={msg.id} content={msg.content} />
-          if (msg.type === 'tool_use')  return <ToolBadge  key={msg.id} tool={msg.tool} content={msg.content} />
-          if (msg.type === 'error')     return <ErrorBubble key={msg.id} content={msg.content} />
+        {grouped.map(item => {
+          if ('kind' in item && item.kind === 'tool_group') {
+            return <ToolGroup key={item.id} tools={item.tools} />
+          }
+          const msg = item as ChatMessage
+          if (msg.role === 'user')    return <UserBubble key={msg.id} content={msg.content} />
+          if (msg.type === 'error')   return <ErrorBubble key={msg.id} content={msg.content} />
           return <AiBubble key={msg.id} content={msg.content} />
         })}
 
@@ -281,20 +367,17 @@ export function ChatInterface() {
         <div ref={bottomRef} />
       </div>
 
-      {/* ── Input ──────────────────────────────────── */}
+      {/* Input */}
       <div style={{
         padding: '12px 16px',
         borderTop: '1px solid var(--border)',
-        background: 'var(--surface)',
-        flexShrink: 0,
+        background: 'var(--surface)', flexShrink: 0,
       }}>
         <div style={{
           display: 'flex', gap: 10, alignItems: 'flex-end',
           background: 'var(--surface-2)',
           border: '1px solid var(--border-2)',
-          borderRadius: 14,
-          padding: '10px 14px',
-          transition: 'border-color .15s',
+          borderRadius: 14, padding: '10px 14px',
         }}
           onFocusCapture={e => (e.currentTarget as HTMLElement).style.borderColor = 'var(--border)'}
           onBlurCapture={e  => (e.currentTarget as HTMLElement).style.borderColor = 'var(--border-2)'}
@@ -308,11 +391,9 @@ export function ChatInterface() {
             onChange={e => { setInput(e.target.value); adjustHeight(e.target) }}
             onKeyDown={e => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); submit() } }}
             style={{
-              flex: 1, background: 'transparent',
-              border: 'none', outline: 'none', resize: 'none',
-              color: 'var(--text)', fontSize: '14px',
-              fontFamily: 'inherit', lineHeight: 1.5,
-              maxHeight: 128,
+              flex: 1, background: 'transparent', border: 'none', outline: 'none',
+              resize: 'none', color: 'var(--text)', fontSize: '14px',
+              fontFamily: 'inherit', lineHeight: 1.5, maxHeight: 128,
               caretColor: 'var(--accent)',
             }}
           />
@@ -325,8 +406,7 @@ export function ChatInterface() {
               background: input.trim() && sessionId && !isBusy ? 'var(--accent)' : 'var(--surface-3)',
               color: input.trim() && sessionId && !isBusy ? '#0a0008' : 'var(--text-3)',
               display: 'flex', alignItems: 'center', justifyContent: 'center',
-              transition: 'all .15s',
-              fontSize: '14px', fontFamily: 'inherit',
+              transition: 'all .15s', fontSize: '14px', fontFamily: 'inherit',
             }}
           >
             ↑
