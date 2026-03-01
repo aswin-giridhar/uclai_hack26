@@ -1,6 +1,6 @@
 'use client'
 
-import React, { createContext, useCallback, useContext, useEffect, useRef, useState } from 'react'
+import React, { createContext, useCallback, useContext, useRef, useState } from 'react'
 import { ChatChunk, KnowledgeLevel, PaperMentorWS, UploadResponse, listPageImages } from '@/lib/api'
 
 export interface ChatMessage {
@@ -28,6 +28,7 @@ interface AppState {
   knowledgeLevel: KnowledgeLevel
   wsConnected: boolean
   isParsing: boolean
+  parseMessage: string   // e.g. "Chunking page 3/16…"
   isThinking: boolean
 
   // Chat
@@ -59,6 +60,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   const [knowledgeLevel, setKnowledgeLevelState] = useState<KnowledgeLevel>('intermediate')
   const [wsConnected, setWsConnected] = useState(false)
   const [isParsing, setIsParsing] = useState(false)
+  const [parseMessage, setParseMessage] = useState('')
   const [isThinking, setIsThinking] = useState(false)
   const [messages, setMessages] = useState<ChatMessage[]>([])
   const [currentStreamText, setCurrentStreamText] = useState('')
@@ -99,6 +101,23 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         })
         break
 
+      case 'parse_progress':
+        setIsParsing(true)
+        setParseMessage((chunk as any).message ?? 'Parsing…')
+        break
+
+      case 'parse_done':
+        setIsParsing(false)
+        setParseMessage('')
+        pushMessage({
+          id: nextId(),
+          role: 'assistant',
+          content: (chunk as any).message ?? 'Paper indexed and ready!',
+          type: 'text',
+          timestamp: Date.now(),
+        })
+        break
+
       case 'result':
       case 'done':
         if (streamBufferRef.current.trim()) {
@@ -113,6 +132,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
           setCurrentStreamText('')
         }
         setIsParsing(false)
+        setParseMessage('')
         setIsThinking(false)
         break
 
@@ -125,6 +145,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
           timestamp: Date.now(),
         })
         setIsParsing(false)
+        setParseMessage('')
         setIsThinking(false)
         break
     }
@@ -141,28 +162,18 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     setCurrentPage(0)
     streamBufferRef.current = ''
 
-    // Disconnect any existing WS
     wsRef.current?.disconnect()
 
-    // Fetch page image list
     const pageList = await listPageImages(session_id)
     setPages(pageList)
 
-    // Connect WebSocket
     const ws = new PaperMentorWS(session_id)
     wsRef.current = ws
 
     ws.onConnect = () => {
       setWsConnected(true)
-      // Trigger parsing automatically
       setIsParsing(true)
-      pushMessage({
-        id: nextId(),
-        role: 'assistant',
-        content: `📄 **${filename.replace(/\.pdf$/i, '')}** uploaded (${num_pages} pages). Starting to parse and index the paper...`,
-        type: 'text',
-        timestamp: Date.now(),
-      })
+      setParseMessage('Extracting text from PDF…')
       ws.triggerParse()
     }
 
@@ -202,7 +213,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   return (
     <AppContext.Provider value={{
       sessionId, paperTitle, numPages, knowledgeLevel, wsConnected,
-      isParsing, isThinking, messages, currentStreamText,
+      isParsing, parseMessage, isThinking, messages, currentStreamText,
       pages, currentPage, figures,
       setKnowledgeLevel, setCurrentPage, sendMessage, initSession,
       addFigure, updateFigureAnalysis,

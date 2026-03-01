@@ -277,7 +277,7 @@ function Chip({ text, onClick }: { text: string; onClick: () => void }) {
 
 /* ── Main ─────────────────────────────────────────── */
 export function ChatInterface() {
-  const { messages, currentStreamText, isThinking, isParsing, sendMessage, sessionId } = useApp()
+  const { messages, currentStreamText, isThinking, isParsing, parseMessage, sendMessage, sessionId } = useApp()
   const [input, setInput] = useState('')
   const bottomRef   = useRef<HTMLDivElement>(null)
   const textareaRef = useRef<HTMLTextAreaElement>(null)
@@ -326,7 +326,7 @@ export function ChatInterface() {
           boxShadow: isBusy ? '0 0 6px var(--amber)' : '0 0 6px rgba(74,222,128,.5)',
         }} />
         <span style={{ color: 'var(--text-3)', fontSize: '12px' }}>
-          {isParsing ? 'Parsing paper…' : isThinking ? 'Thinking…' : 'Ready'}
+          {isParsing ? (parseMessage || 'Parsing…') : isThinking ? 'Thinking…' : 'Ready'}
         </span>
       </div>
 

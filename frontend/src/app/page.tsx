@@ -18,7 +18,7 @@ const TABS: { id: Tab; label: string; icon: string }[] = [
 ]
 
 function MainLayout() {
-  const { sessionId, paperTitle, wsConnected, isParsing } = useApp()
+  const { sessionId, paperTitle, wsConnected, isParsing, parseMessage } = useApp()
   const [tab, setTab] = useState<Tab>('paper')
 
   if (!sessionId) return <FileUpload />
@@ -70,15 +70,18 @@ function MainLayout() {
             <span style={{
               color: 'var(--amber)', fontSize: '11px',
               display: 'flex', alignItems: 'center', gap: 4,
+              maxWidth: 220, overflow: 'hidden',
             }}>
               <span style={{
                 width: 10, height: 10, borderRadius: '50%',
                 border: '1.5px solid rgba(251,191,36,.3)',
                 borderTopColor: 'var(--amber)',
-                display: 'inline-block',
+                display: 'inline-block', flexShrink: 0,
                 animation: 'spin-smooth 1.1s linear infinite',
               }} />
-              Parsing
+              <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                {parseMessage || 'Parsing…'}
+              </span>
             </span>
           )}
         </div>

@@ -70,6 +70,28 @@ def crop_figure(image_path: str, bbox: dict, out_path: str) -> str:
     return out_path
 
 
+def extract_text_direct(pdf_path: str) -> list[dict]:
+    """Extract text from each PDF page using PyMuPDF — fast, no API calls needed.
+
+    Returns a list of {page: int, text: str} dicts, one per page.
+    Falls back to an empty list if PyMuPDF is not installed.
+    """
+    try:
+        import fitz  # PyMuPDF
+    except ImportError:
+        logger.error("PyMuPDF not installed. Run: pip install pymupdf")
+        return []
+
+    doc = fitz.open(pdf_path)
+    pages: list[dict] = []
+    for i, page in enumerate(doc):
+        text = page.get_text("text").strip()
+        pages.append({"page": i + 1, "text": text})
+    doc.close()
+    logger.info(f"PyMuPDF extracted text from {len(pages)} pages ({pdf_path})")
+    return pages
+
+
 def chunk_text(text: str, chunk_size: int = 512, overlap: int = 64) -> list[str]:
     """Split text into overlapping word-level chunks."""
     words = text.split()

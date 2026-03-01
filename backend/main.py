@@ -1,8 +1,10 @@
 """FastAPI backend: file upload, WebSocket streaming, session management."""
+import json
 import logging
 import os
 import uuid
 from contextlib import asynccontextmanager
+from typing import AsyncGenerator, Any
 
 from fastapi import FastAPI, File, Form, HTTPException, UploadFile, WebSocket, WebSocketDisconnect
 from fastapi.middleware.cors import CORSMiddleware
@@ -10,7 +12,8 @@ from fastapi.responses import FileResponse, JSONResponse
 
 from agent import cleanup_session, get_or_create_session, get_session
 from config import PARSED_DIR, UPLOAD_DIR
-from tools.paper import image_to_base64, pdf_to_page_images
+from tools.nemotron import _vector_store, nemotron_embed
+from tools.paper import chunk_text, extract_text_direct, image_to_base64, pdf_to_page_images
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s – %(message)s")
 logger = logging.getLogger(__name__)
@@ -113,6 +116,77 @@ async def list_page_images(session_id: str):
 
 
 # ---------------------------------------------------------------------------
+# Fast parsing pipeline (bypasses agent for speed)
+# ---------------------------------------------------------------------------
+
+async def parse_paper_pipeline(pdf_path: str, session_id: str) -> AsyncGenerator[dict[str, Any], None]:
+    """Extract text with PyMuPDF, chunk, embed via NVIDIA, store in vector store.
+
+    Yields parse_progress dicts so the frontend can show live progress,
+    then a final parse_done when complete.
+    """
+    EMBED_BATCH = 32  # chunks per NVIDIA embed call
+
+    # Step 1: extract text with PyMuPDF (local, instant)
+    yield {"type": "parse_progress", "stage": "extracting", "page": 0, "total": 0,
+           "message": "Extracting text from PDF…"}
+    pages = extract_text_direct(pdf_path)
+    if not pages:
+        yield {"type": "error", "content": "Could not extract text. Is this a scanned image-only PDF?"}
+        return
+
+    total_pages = len(pages)
+
+    # Step 2: chunk each page
+    all_chunks: list[str] = []
+    all_meta: list[dict] = []
+    for page_data in pages:
+        page_num = page_data["page"]
+        text = page_data["text"]
+        yield {"type": "parse_progress", "stage": "chunking",
+               "page": page_num, "total": total_pages,
+               "message": f"Chunking page {page_num}/{total_pages}…"}
+        for chunk in chunk_text(text, chunk_size=400, overlap=50):
+            all_chunks.append(chunk)
+            all_meta.append({"page": page_num})
+
+    if not all_chunks:
+        yield {"type": "error", "content": "No readable text found — the PDF may be image-only."}
+        return
+
+    # Step 3: embed in batches via NVIDIA
+    n_batches = (len(all_chunks) + EMBED_BATCH - 1) // EMBED_BATCH
+    all_embeddings: list[list[float]] = []
+    for i in range(0, len(all_chunks), EMBED_BATCH):
+        batch_num = i // EMBED_BATCH + 1
+        batch = all_chunks[i:i + EMBED_BATCH]
+        yield {"type": "parse_progress", "stage": "embedding",
+               "page": batch_num, "total": n_batches,
+               "message": f"Embedding batch {batch_num}/{n_batches} ({len(batch)} chunks)…"}
+        result = await nemotron_embed({"texts": batch, "input_type": "passage"})
+        data = json.loads(result["content"][0]["text"])
+        if "error" in data:
+            yield {"type": "error", "content": f"Embedding failed: {data['error']}"}
+            return
+        all_embeddings.extend(data["embeddings"])
+
+    # Step 4: write directly to vector store
+    yield {"type": "parse_progress", "stage": "indexing",
+           "page": total_pages, "total": total_pages,
+           "message": f"Indexing {len(all_chunks)} chunks…"}
+    _vector_store[session_id] = [
+        {"text": chunk, "embedding": emb, "metadata": meta}
+        for chunk, emb, meta in zip(all_chunks, all_embeddings, all_meta)
+    ]
+    logger.info(f"Session {session_id}: indexed {len(all_chunks)} chunks from {total_pages} pages")
+
+    yield {"type": "parse_done",
+           "chunks": len(all_chunks),
+           "pages": total_pages,
+           "message": f"Ready! {len(all_chunks)} chunks indexed from {total_pages} pages."}
+
+
+# ---------------------------------------------------------------------------
 # WebSocket streaming endpoint
 # ---------------------------------------------------------------------------
 
@@ -154,20 +228,11 @@ async def websocket_endpoint(websocket: WebSocket, session_id: str):
                 await websocket.send_json({"type": "level_set", "level": level})
 
             elif msg_type == "parse_paper":
-                # Explicit trigger to parse the uploaded PDF
+                # Fast direct pipeline — bypasses the agent entirely
                 if not session.pdf_path:
                     await websocket.send_json({"type": "error", "content": "No PDF uploaded yet"})
                     continue
-
-                parse_msg = (
-                    f"Please parse the uploaded PDF paper.\n"
-                    f"Session: {session_id}\n"
-                    f"PDF path: {session.pdf_path}\n"
-                    f"Page images directory: {os.path.join(PARSED_DIR, session_id)}\n"
-                    "Extract all text, identify figures, chunk the content, embed chunks, and index them. "
-                    "Report progress at each step."
-                )
-                async for chunk in session.send_message(parse_msg):
+                async for chunk in parse_paper_pipeline(session.pdf_path, session_id):
                     await websocket.send_json(chunk)
                 await websocket.send_json({"type": "done"})
 
