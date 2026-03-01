@@ -178,6 +178,27 @@ async def nemotron_analyze_figure(args: dict) -> dict:
 # 3. Nemotron Reasoning (chain-of-thought)
 # ---------------------------------------------------------------------------
 
+async def run_nemotron_reason(args: dict) -> dict:
+    """Plain async function — callable directly without going through the MCP tool wrapper."""
+    prompt = args["prompt"]
+    enable_thinking = args.get("enable_thinking", True)
+    payload: dict[str, Any] = {
+        "model": NEMOTRON_REASON_MODEL,
+        "messages": [{"role": "user", "content": prompt}],
+        "max_tokens": 2048,
+        "temperature": 0.6,
+    }
+    if enable_thinking:
+        payload["nvext"] = {"thinking": {"type": "enabled", "budget_tokens": 1000}}
+    try:
+        data = await _post_with_backoff(NVIDIA_CHAT_URL, payload, nvidia_headers())
+        content = data["choices"][0]["message"]["content"]
+    except Exception as e:
+        logger.error(f"run_nemotron_reason error: {e}", exc_info=True)
+        content = json.dumps({"error": str(e)})
+    return {"content": [{"type": "text", "text": content}]}
+
+
 @tool(
     "nemotron_reason",
     "Use NVIDIA Nemotron reasoning model with chain-of-thought to answer complex questions or synthesize information.",
@@ -218,7 +239,9 @@ async def nemotron_reason(args: dict) -> dict:
 async def run_nemotron_embed(args: dict) -> dict:
     """Plain async function — callable directly without going through the MCP tool wrapper."""
     texts: list[str] = args["texts"]
-    input_type = args.get("input_type", "query")  # "query" or "passage"
+    raw_type = args.get("input_type", "query")
+    # NVIDIA only accepts "query" or "passage" — normalise agent variants
+    input_type = "passage" if "passage" in raw_type else "query"
     payload = {
         "input": texts,
         "model": NEMOTRON_EMBED_MODEL,

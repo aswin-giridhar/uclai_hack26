@@ -84,8 +84,9 @@ async def upload_paper(
 
     logger.info(f"Uploaded PDF: {pdf_path} ({len(content):,} bytes)")
 
-    # Convert pages to images immediately so the frontend can show them
-    page_paths = pdf_to_page_images(pdf_path, PARSED_DIR, session_id)
+    # Convert pages to images in a thread (CPU-bound, uses PyMuPDF — fast but sync)
+    loop = asyncio.get_event_loop()
+    page_paths = await loop.run_in_executor(None, pdf_to_page_images, pdf_path, PARSED_DIR, session_id)
     num_pages = len(page_paths)
 
     paper_title = safe_name.replace(".pdf", "")
@@ -170,21 +171,33 @@ async def parse_paper_pipeline(pdf_path: str, session_id: str, paper_id: str = "
         yield {"type": "error", "content": "No readable text found — the PDF may be image-only."}
         return
 
-    # Step 3: embed in batches via NVIDIA
-    n_batches = (len(all_chunks) + EMBED_BATCH - 1) // EMBED_BATCH
-    all_embeddings: list[list[float]] = []
-    for i in range(0, len(all_chunks), EMBED_BATCH):
-        batch_num = i // EMBED_BATCH + 1
-        batch = all_chunks[i:i + EMBED_BATCH]
+    # Step 3: embed in batches via NVIDIA — run up to 3 batches concurrently
+    CONCURRENT = 3
+    batches = [all_chunks[i:i + EMBED_BATCH] for i in range(0, len(all_chunks), EMBED_BATCH)]
+    n_batches = len(batches)
+    all_embeddings: list[list[float]] = [None] * len(all_chunks)  # type: ignore
+
+    yield {"type": "parse_progress", "stage": "embedding",
+           "page": 0, "total": n_batches,
+           "message": f"Embedding {len(all_chunks)} chunks in {n_batches} batch{'es' if n_batches != 1 else ''}…"}
+
+    for window_start in range(0, n_batches, CONCURRENT):
+        window = batches[window_start:window_start + CONCURRENT]
+        tasks = [run_nemotron_embed({"texts": b, "input_type": "passage"}) for b in window]
+        results = await asyncio.gather(*tasks)
+        for rel_idx, (result, batch) in enumerate(zip(results, window)):
+            abs_batch_idx = window_start + rel_idx
+            data = json.loads(result["content"][0]["text"])
+            if "error" in data:
+                yield {"type": "error", "content": f"Embedding failed: {data['error']}"}
+                return
+            chunk_start = abs_batch_idx * EMBED_BATCH
+            for j, emb in enumerate(data["embeddings"]):
+                all_embeddings[chunk_start + j] = emb
+        done = min(window_start + CONCURRENT, n_batches)
         yield {"type": "parse_progress", "stage": "embedding",
-               "page": batch_num, "total": n_batches,
-               "message": f"Embedding batch {batch_num}/{n_batches} ({len(batch)} chunks)…"}
-        result = await run_nemotron_embed({"texts": batch, "input_type": "passage"})
-        data = json.loads(result["content"][0]["text"])
-        if "error" in data:
-            yield {"type": "error", "content": f"Embedding failed: {data['error']}"}
-            return
-        all_embeddings.extend(data["embeddings"])
+               "page": done, "total": n_batches,
+               "message": f"Embedded batch {done}/{n_batches}…"}
 
     # Step 4: append to vector store (supports multi-paper)
     yield {"type": "parse_progress", "stage": "indexing",
@@ -210,7 +223,7 @@ async def parse_paper_pipeline(pdf_path: str, session_id: str, paper_id: str = "
 
 async def _extract_graph(session_id: str, chunks: list[str]) -> None:
     """Background task: extract knowledge graph nodes/edges from paper text via Nemotron."""
-    from tools.nemotron import nemotron_reason, set_graph
+    from tools.nemotron import run_nemotron_reason, set_graph
     try:
         # Take first ~2000 words
         combined = " ".join(chunks)
@@ -226,7 +239,7 @@ async def _extract_graph(session_id: str, chunks: list[str]) -> None:
             "Include 8-12 nodes and meaningful edges between them.\n\n"
             f"Paper text:\n{sample}"
         )
-        result = await nemotron_reason({"prompt": prompt, "enable_thinking": False})
+        result = await run_nemotron_reason({"prompt": prompt, "enable_thinking": False})
         raw = result["content"][0]["text"]
 
         # Extract JSON from the response

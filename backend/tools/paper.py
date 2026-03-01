@@ -14,35 +14,44 @@ TARGET_HEIGHT = 1280
 
 
 def pdf_to_page_images(pdf_path: str, output_dir: str, session_id: str) -> list[str]:
-    """Convert each page of a PDF to a PNG image sized for Nemotron-Parse.
+    """Convert each page of a PDF to a PNG image using PyMuPDF (no poppler needed).
 
+    Renders at 120 DPI then resizes to TARGET_WIDTH×TARGET_HEIGHT for Nemotron-Parse.
     Returns list of absolute paths to saved PNG files.
     """
     try:
-        from pdf2image import convert_from_path
+        import fitz  # PyMuPDF — already required for text extraction
     except ImportError as e:
-        logger.error(f"pdf2image import failed: {e}. Run: pip install pdf2image")
+        logger.error(f"PyMuPDF import failed: {e}. Run: pip install pymupdf")
         return []
 
     session_dir = os.path.join(output_dir, session_id)
     os.makedirs(session_dir, exist_ok=True)
 
     try:
-        pages = convert_from_path(pdf_path, dpi=150, fmt="png")
+        doc = fitz.open(pdf_path)
     except Exception as e:
-        logger.error(f"Failed to convert PDF to images: {e}")
+        logger.error(f"Failed to open PDF for rendering: {e}")
         return []
 
-    saved_paths: list[str] = []
-    for i, page in enumerate(pages):
-        # Resize to Nemotron-Parse requirements (RGB PNG, 1024x1280)
-        rgb_page = page.convert("RGB")
-        resized = rgb_page.resize((TARGET_WIDTH, TARGET_HEIGHT), Image.LANCZOS)
-        out_path = os.path.join(session_dir, f"page_{i+1:03d}.png")
-        resized.save(out_path, "PNG")
-        saved_paths.append(out_path)
-        logger.info(f"Saved page {i+1} → {out_path}")
+    # Scale factor: render at 120 DPI (72 DPI is PyMuPDF default)
+    scale = 120 / 72
+    matrix = fitz.Matrix(scale, scale)
 
+    saved_paths: list[str] = []
+    for i, page in enumerate(doc):
+        try:
+            pix = page.get_pixmap(matrix=matrix, colorspace=fitz.csRGB)
+            img = Image.frombytes("RGB", [pix.width, pix.height], pix.samples)
+            resized = img.resize((TARGET_WIDTH, TARGET_HEIGHT), Image.LANCZOS)
+            out_path = os.path.join(session_dir, f"page_{i+1:03d}.png")
+            resized.save(out_path, "PNG", optimize=False)
+            saved_paths.append(out_path)
+            logger.info(f"Saved page {i+1} → {out_path}")
+        except Exception as e:
+            logger.warning(f"Failed to render page {i+1}: {e}")
+
+    doc.close()
     return saved_paths
 
 
