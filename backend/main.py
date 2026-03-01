@@ -177,7 +177,7 @@ async def websocket_endpoint(websocket: WebSocket, session_id: str):
     except WebSocketDisconnect:
         logger.info(f"WebSocket disconnected: {session_id}")
     except Exception as e:
-        logger.error(f"WebSocket error for {session_id}: {e}")
+        logger.error(f"WebSocket error for {session_id}: {e}", exc_info=True)
         try:
             await websocket.send_json({"type": "error", "content": str(e)})
         except Exception:

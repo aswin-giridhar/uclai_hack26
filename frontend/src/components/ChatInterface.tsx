@@ -134,8 +134,8 @@ function ToolGroup({ tools }: { tools: ChatMessage[] }) {
                 }}>
                   {meta?.icon ?? '◈'}
                 </span>
-                <span style={{ color: 'var(--text-3)', flex: 1 }}>
-                  {meta?.label ?? t.content}
+                <span style={{ color: 'var(--text-2)', flex: 1, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                  {t.content}
                 </span>
                 <span style={{
                   color: 'var(--text-3)', fontSize: '10px', opacity: .5,

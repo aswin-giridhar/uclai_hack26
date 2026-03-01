@@ -32,13 +32,23 @@ async def _post_with_backoff(url: str, payload: dict, headers: dict, max_retries
         try:
             resp = await _http.post(url, json=payload, headers=headers)
             if resp.status_code == 429 or resp.status_code >= 500:
-                logger.warning(f"NVIDIA API {resp.status_code}, retry {attempt+1}/{max_retries} in {delay}s")
+                logger.warning(
+                    f"NVIDIA API {resp.status_code} (attempt {attempt+1}/{max_retries}), "
+                    f"retrying in {delay}s — body: {resp.text[:300]}"
+                )
                 await asyncio.sleep(delay)
                 delay *= 2
                 continue
+            if not resp.is_success:
+                # 4xx errors — log body before raising so we can see NVIDIA's actual message
+                logger.error(
+                    f"NVIDIA API {resp.status_code} {resp.reason_phrase} — "
+                    f"url={url} body={resp.text[:500]}"
+                )
             resp.raise_for_status()
             return resp.json()
         except httpx.TimeoutException:
+            logger.error(f"NVIDIA API timeout (attempt {attempt+1}/{max_retries}) url={url}")
             if attempt == max_retries - 1:
                 raise
             await asyncio.sleep(delay)
@@ -97,7 +107,7 @@ async def nemotron_parse_page(args: dict) -> dict:
         data = await _post_with_backoff(NVIDIA_CHAT_URL, payload, nvidia_headers())
         content = data["choices"][0]["message"]["content"]
     except Exception as e:
-        logger.error(f"nemotron_parse_page error: {e}")
+        logger.error(f"nemotron_parse_page error: {e}", exc_info=True)
         content = json.dumps({"error": str(e), "page": page_num})
 
     return {"content": [{"type": "text", "text": content}]}
@@ -144,7 +154,7 @@ async def nemotron_analyze_figure(args: dict) -> dict:
         data = await _post_with_backoff(NVIDIA_CHAT_URL, payload, nvidia_headers())
         content = data["choices"][0]["message"]["content"]
     except Exception as e:
-        logger.error(f"nemotron_analyze_figure error: {e}")
+        logger.error(f"nemotron_analyze_figure error: {e}", exc_info=True)
         content = json.dumps({"error": str(e)})
 
     return {"content": [{"type": "text", "text": content}]}
@@ -181,7 +191,7 @@ async def nemotron_reason(args: dict) -> dict:
         data = await _post_with_backoff(NVIDIA_CHAT_URL, payload, nvidia_headers())
         content = data["choices"][0]["message"]["content"]
     except Exception as e:
-        logger.error(f"nemotron_reason error: {e}")
+        logger.error(f"nemotron_reason error: {e}", exc_info=True)
         content = json.dumps({"error": str(e)})
 
     return {"content": [{"type": "text", "text": content}]}
@@ -211,7 +221,7 @@ async def nemotron_embed(args: dict) -> dict:
         embeddings = [item["embedding"] for item in data["data"]]
         text = json.dumps({"embeddings": embeddings})
     except Exception as e:
-        logger.error(f"nemotron_embed error: {e}")
+        logger.error(f"nemotron_embed error: {e}", exc_info=True)
         text = json.dumps({"error": str(e)})
 
     return {"content": [{"type": "text", "text": text}]}
@@ -241,7 +251,7 @@ async def nemotron_rerank(args: dict) -> dict:
         result = [{"text": passages[r["index"]], "score": r.get("logit", 0)} for r in ranked]
         text = json.dumps(result)
     except Exception as e:
-        logger.error(f"nemotron_rerank error: {e}")
+        logger.error(f"nemotron_rerank error: {e}", exc_info=True)
         text = json.dumps({"error": str(e)})
 
     return {"content": [{"type": "text", "text": text}]}

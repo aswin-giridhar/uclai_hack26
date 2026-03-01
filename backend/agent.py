@@ -214,6 +214,46 @@ def create_agent_options(knowledge_level: str = "intermediate") -> ClaudeAgentOp
 
 # ---------------------------------------------------------------------------
 # Session class
+def _describe_tool(name: str, inp: dict) -> str:
+    """Generate a human-readable one-liner for a tool call given its inputs."""
+    def trunc(s: str, n: int = 60) -> str:
+        s = str(s).strip().replace("\n", " ")
+        return s[:n] + "…" if len(s) > n else s
+
+    if name == "nemotron_parse_page":
+        return f"Parsing page {inp.get('page_number', '?')}"
+    if name == "nemotron_analyze_figure":
+        q = inp.get("query", "")
+        return f"Analysing figure" + (f": {trunc(q)}" if q else "")
+    if name == "nemotron_reason":
+        return f"Reasoning: {trunc(inp.get('query', ''))}"
+    if name == "nemotron_embed":
+        texts = inp.get("texts", [])
+        n = len(texts) if isinstance(texts, list) else "?"
+        return f"Embedding {n} chunk{'s' if n != 1 else ''}"
+    if name == "nemotron_rerank":
+        return f"Reranking: {trunc(inp.get('query', ''))}"
+    if name == "store_and_search_paper":
+        action = inp.get("action", "")
+        if action == "search":
+            return f"Searching knowledge base: {trunc(inp.get('query', ''))}"
+        if action == "store":
+            return f"Storing paper chunks in knowledge base"
+        if action == "clear":
+            return "Clearing knowledge base"
+        return "Accessing knowledge base"
+    if name == "search_semantic_scholar":
+        return f"Searching Semantic Scholar: {trunc(inp.get('query', ''))}"
+    if name == "fetch_arxiv_metadata":
+        arxiv_id = inp.get("arxiv_id", "")
+        query = inp.get("search_query", "")
+        if arxiv_id:
+            return f"Fetching arXiv paper: {arxiv_id}"
+        return f"Searching arXiv: {trunc(query)}"
+    # fallback
+    return f"Running: {name.replace('_', ' ')}"
+
+
 # ---------------------------------------------------------------------------
 
 class PaperMentorSession:
@@ -280,7 +320,7 @@ class PaperMentorSession:
                 elif isinstance(block, ThinkingBlock):
                     yield {"type": "thinking", "content": block.thinking}
                 elif isinstance(block, ToolUseBlock):
-                    yield {"type": "tool_use", "content": f"Using {block.name}...", "tool": block.name}
+                    yield {"type": "tool_use", "content": _describe_tool(block.name, block.input or {}), "tool": block.name}
                 elif isinstance(block, ToolResultBlock):
                     # Silently skip tool results in the stream — agents handle them internally
                     pass
