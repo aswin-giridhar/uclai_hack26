@@ -1,7 +1,7 @@
 'use client'
 
 import React, { createContext, useCallback, useContext, useRef, useState } from 'react'
-import { ChatChunk, KnowledgeLevel, PaperMentorWS, UploadResponse, listPageImages } from '@/lib/api'
+import { ChatChunk, GraphData, KnowledgeLevel, PaperMentorWS, PersonaData, UploadResponse, addPaperToSession, getGraph, getPersona, listPageImages } from '@/lib/api'
 
 export interface ChatMessage {
   id: string
@@ -20,6 +20,13 @@ export interface Figure {
   analysis?: string
 }
 
+export interface PaperEntry {
+  id: string
+  title: string
+  numPages: number
+  pdfPath?: string
+}
+
 interface AppState {
   // Session
   sessionId: string | null
@@ -30,6 +37,9 @@ interface AppState {
   isParsing: boolean
   parseMessage: string   // e.g. "Chunking page 3/16…"
   isThinking: boolean
+
+  // Multi-paper
+  papers: PaperEntry[]
 
   // Chat
   messages: ChatMessage[]
@@ -42,11 +52,18 @@ interface AppState {
   // Figures
   figures: Figure[]
 
+  // Knowledge graph
+  graphData: GraphData | null
+
+  // User persona
+  persona: PersonaData | null
+
   // Actions
   setKnowledgeLevel: (level: KnowledgeLevel) => void
   setCurrentPage: (page: number) => void
   sendMessage: (content: string) => void
   initSession: (upload: UploadResponse) => void
+  addPaper: (file: File) => Promise<void>
   addFigure: (fig: Figure) => void
   updateFigureAnalysis: (id: string, analysis: string) => void
 }
@@ -67,10 +84,14 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   const [pages, setPages] = useState<string[]>([])
   const [currentPage, setCurrentPage] = useState(0)
   const [figures, setFigures] = useState<Figure[]>([])
+  const [papers, setPapers] = useState<PaperEntry[]>([])
+  const [graphData, setGraphData] = useState<GraphData | null>(null)
+  const [persona, setPersona] = useState<PersonaData | null>(null)
 
   const wsRef = useRef<PaperMentorWS | null>(null)
   const streamBufferRef = useRef('')
   const msgIdRef = useRef(0)
+  const sessionIdRef = useRef<string | null>(null)
 
   const nextId = () => `msg-${++msgIdRef.current}`
 
@@ -116,6 +137,14 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
           type: 'text',
           timestamp: Date.now(),
         })
+        // Fetch graph after a short delay (background extraction may still be running)
+        setTimeout(async () => {
+          const sid = sessionIdRef.current
+          if (sid) {
+            const graph = await getGraph(sid)
+            if (graph) setGraphData(graph)
+          }
+        }, 3000)
         break
 
       case 'result':
@@ -134,6 +163,14 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         setIsParsing(false)
         setParseMessage('')
         setIsThinking(false)
+        // Refresh persona after each agent response
+        setTimeout(async () => {
+          const sid = sessionIdRef.current
+          if (sid) {
+            const p = await getPersona(sid)
+            if (p) setPersona(p)
+          }
+        }, 500)
         break
 
       case 'error':
@@ -152,14 +189,19 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   }, [pushMessage])
 
   const initSession = useCallback(async (upload: UploadResponse) => {
-    const { session_id, filename, num_pages, knowledge_level } = upload
+    const { session_id, paper_id, filename, num_pages, knowledge_level } = upload
+    const title = filename.replace(/\.pdf$/i, '')
     setSessionId(session_id)
-    setPaperTitle(filename.replace(/\.pdf$/i, ''))
+    sessionIdRef.current = session_id
+    setPaperTitle(title)
     setNumPages(num_pages)
     setKnowledgeLevelState(knowledge_level as KnowledgeLevel)
     setMessages([])
     setFigures([])
     setCurrentPage(0)
+    setGraphData(null)
+    setPersona(null)
+    setPapers([{ id: paper_id, title, numPages: num_pages }])
     streamBufferRef.current = ''
 
     wsRef.current?.disconnect()
@@ -174,13 +216,30 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       setWsConnected(true)
       setIsParsing(true)
       setParseMessage('Extracting text from PDF…')
-      ws.triggerParse()
+      ws.send({ type: 'parse_paper', paper_id, paper_title: title })
     }
 
     ws.onDisconnect = () => setWsConnected(false)
     ws.onChunk = handleChunk
     ws.connect()
   }, [handleChunk, pushMessage])
+
+  const addPaper = useCallback(async (file: File) => {
+    const sid = sessionIdRef.current
+    if (!sid) return
+    const upload = await addPaperToSession(file, knowledgeLevel, sid)
+    const title = upload.filename.replace(/\.pdf$/i, '')
+    setPapers(prev => [...prev, { id: upload.paper_id, title, numPages: upload.num_pages }])
+    // Trigger parse for the new paper via WebSocket
+    setIsParsing(true)
+    setParseMessage(`Parsing ${title}…`)
+    wsRef.current?.send({
+      type: 'parse_paper',
+      pdf_path: null,  // backend resolves from paper registry
+      paper_id: upload.paper_id,
+      paper_title: title,
+    })
+  }, [knowledgeLevel])
 
   const setKnowledgeLevel = useCallback((level: KnowledgeLevel) => {
     setKnowledgeLevelState(level)
@@ -214,9 +273,9 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     <AppContext.Provider value={{
       sessionId, paperTitle, numPages, knowledgeLevel, wsConnected,
       isParsing, parseMessage, isThinking, messages, currentStreamText,
-      pages, currentPage, figures,
+      pages, currentPage, figures, papers, graphData, persona,
       setKnowledgeLevel, setCurrentPage, sendMessage, initSession,
-      addFigure, updateFigureAnalysis,
+      addPaper, addFigure, updateFigureAnalysis,
     }}>
       {children}
     </AppContext.Provider>

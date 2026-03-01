@@ -61,6 +61,20 @@ async def _post_with_backoff(url: str, payload: dict, headers: dict, max_retries
 
 _vector_store: dict[str, list[dict[str, Any]]] = {}
 
+# ---------------------------------------------------------------------------
+# In-memory knowledge graph store  {session_id: {nodes, edges}}
+# ---------------------------------------------------------------------------
+
+_graph_store: dict[str, dict] = {}
+
+
+def get_graph(session_id: str) -> dict | None:
+    return _graph_store.get(session_id)
+
+
+def set_graph(session_id: str, data: dict) -> None:
+    _graph_store[session_id] = data
+
 
 def _cosine_sim(a: list[float], b: list[float]) -> float:
     dot = sum(x * y for x, y in zip(a, b))
@@ -201,12 +215,8 @@ async def nemotron_reason(args: dict) -> dict:
 # 4. Embeddings
 # ---------------------------------------------------------------------------
 
-@tool(
-    "nemotron_embed",
-    "Generate text embeddings using NVIDIA NV-EmbedQA for semantic search and RAG.",
-    {"texts": list, "input_type": str},
-)
-async def nemotron_embed(args: dict) -> dict:
+async def run_nemotron_embed(args: dict) -> dict:
+    """Plain async function — callable directly without going through the MCP tool wrapper."""
     texts: list[str] = args["texts"]
     input_type = args.get("input_type", "query")  # "query" or "passage"
     payload = {
@@ -225,6 +235,15 @@ async def nemotron_embed(args: dict) -> dict:
         text = json.dumps({"error": str(e)})
 
     return {"content": [{"type": "text", "text": text}]}
+
+
+@tool(
+    "nemotron_embed",
+    "Generate text embeddings using NVIDIA NV-EmbedQA for semantic search and RAG.",
+    {"texts": list, "input_type": str},
+)
+async def nemotron_embed(args: dict) -> dict:
+    return await run_nemotron_embed(args)
 
 
 # ---------------------------------------------------------------------------

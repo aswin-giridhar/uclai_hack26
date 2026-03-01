@@ -1,25 +1,35 @@
 'use client'
 
-import React, { useState } from 'react'
+import React, { useRef, useState } from 'react'
 import { AppProvider, useApp } from '@/components/AppContext'
 import { ChatInterface } from '@/components/ChatInterface'
 import { FigurePanel } from '@/components/FigurePanel'
 import { FileUpload } from '@/components/FileUpload'
+import { KnowledgeGraph } from '@/components/KnowledgeGraph'
 import { LevelSelector } from '@/components/LevelSelector'
 import { PaperViewer } from '@/components/PaperViewer'
 import { QuizMode } from '@/components/QuizMode'
 
-type Tab = 'paper' | 'figures' | 'quiz'
+type Tab = 'paper' | 'figures' | 'quiz' | 'graph'
 
 const TABS: { id: Tab; label: string; icon: string }[] = [
   { id: 'paper',   label: 'Paper',   icon: '📑' },
   { id: 'figures', label: 'Figures', icon: '🖼️' },
   { id: 'quiz',    label: 'Quiz',    icon: '🧩' },
+  { id: 'graph',   label: 'Graph',   icon: '🕸️' },
 ]
 
 function MainLayout() {
-  const { sessionId, paperTitle, wsConnected, isParsing, parseMessage } = useApp()
+  const { sessionId, paperTitle, wsConnected, isParsing, parseMessage, papers, persona, addPaper, knowledgeLevel } = useApp()
   const [tab, setTab] = useState<Tab>('paper')
+  const fileInputRef = useRef<HTMLInputElement>(null)
+
+  const handleAddPaper = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0]
+    if (!file) return
+    e.target.value = ''
+    await addPaper(file)
+  }
 
   if (!sessionId) return <FileUpload />
 
@@ -49,14 +59,79 @@ function MainLayout() {
         {/* Divider */}
         <div style={{ width: 1, height: 18, background: 'var(--border)', flexShrink: 0 }} />
 
-        {/* Paper title */}
-        <span style={{
-          color: 'var(--text-2)', fontSize: '13px',
-          overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap',
-          flex: '1 1 0', minWidth: 0,
-        }} title={paperTitle}>
-          {paperTitle}
-        </span>
+        {/* Multi-paper chips */}
+        <div style={{
+          display: 'flex', alignItems: 'center', gap: 5,
+          flex: '1 1 0', minWidth: 0, overflowX: 'auto',
+        }}>
+          {papers.length > 0 ? papers.map(p => (
+            <span key={p.id} title={p.title} style={{
+              padding: '2px 8px', borderRadius: 6,
+              border: '1px solid var(--border-2)',
+              background: 'var(--surface-2)',
+              color: 'var(--text-2)', fontSize: '12px',
+              whiteSpace: 'nowrap', flexShrink: 0,
+            }}>
+              {p.title.length > 22 ? p.title.slice(0, 21) + '…' : p.title}
+            </span>
+          )) : (
+            <span style={{ color: 'var(--text-2)', fontSize: '13px', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+              {paperTitle}
+            </span>
+          )}
+
+          {/* + Add paper */}
+          <input
+            ref={fileInputRef}
+            type="file"
+            accept=".pdf"
+            style={{ display: 'none' }}
+            onChange={handleAddPaper}
+          />
+          <button
+            onClick={() => fileInputRef.current?.click()}
+            disabled={isParsing}
+            title="Add another paper to this session"
+            style={{
+              padding: '2px 8px', borderRadius: 6, flexShrink: 0,
+              border: '1px dashed var(--border-2)',
+              background: 'transparent',
+              color: isParsing ? 'var(--text-3)' : 'var(--accent)',
+              fontSize: '11px', cursor: isParsing ? 'default' : 'pointer',
+              fontFamily: 'inherit', transition: 'all .14s',
+            }}
+            onMouseEnter={e => { if (!isParsing) (e.currentTarget as HTMLElement).style.borderColor = 'var(--accent)' }}
+            onMouseLeave={e => { (e.currentTarget as HTMLElement).style.borderColor = 'var(--border-2)' }}
+          >
+            + Add paper
+          </button>
+        </div>
+
+        {/* Persona pills */}
+        {persona && persona.interaction_count > 0 && (
+          <div style={{ display: 'flex', gap: 4, alignItems: 'center', flexShrink: 0 }}>
+            <span style={{
+              padding: '2px 7px', borderRadius: 6,
+              background: 'var(--ai-glow)',
+              border: '1px solid rgba(139,126,248,.2)',
+              color: 'var(--ai)', fontSize: '10px',
+              whiteSpace: 'nowrap',
+            }}>
+              #{persona.interaction_count}
+            </span>
+            {persona.recent_topics.slice(-2).map((t, i) => (
+              <span key={i} style={{
+                padding: '2px 7px', borderRadius: 6,
+                background: 'rgba(139,126,248,.06)',
+                border: '1px solid rgba(139,126,248,.15)',
+                color: 'var(--text-3)', fontSize: '10px',
+                whiteSpace: 'nowrap',
+              }}>
+                {t}
+              </span>
+            ))}
+          </div>
+        )}
 
         {/* Status */}
         <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexShrink: 0 }}>
@@ -162,6 +237,7 @@ function MainLayout() {
             {tab === 'paper'   && <PaperViewer />}
             {tab === 'figures' && <FigurePanel />}
             {tab === 'quiz'    && <QuizMode />}
+            {tab === 'graph'   && <KnowledgeGraph />}
           </div>
         </div>
       </div>

@@ -5,10 +5,35 @@ export type KnowledgeLevel = 'beginner' | 'intermediate' | 'expert'
 
 export interface UploadResponse {
   session_id: string
+  paper_id: string
   filename: string
   num_pages: number
   knowledge_level: KnowledgeLevel
   status: string
+}
+
+export interface GraphNode {
+  id: string
+  label: string
+  type: 'concept' | 'method' | 'dataset' | 'result'
+}
+
+export interface GraphEdge {
+  source: string
+  target: string
+  label: string
+}
+
+export interface GraphData {
+  nodes: GraphNode[]
+  edges: GraphEdge[]
+}
+
+export interface PersonaData {
+  interaction_count: number
+  papers_read: string[]
+  recent_topics: string[]
+  knowledge_level: string
 }
 
 export interface ChatChunk {
@@ -40,6 +65,40 @@ export async function uploadPaper(
     const err = await res.text()
     throw new Error(`Upload failed: ${err}`)
   }
+  return res.json()
+}
+
+export async function addPaperToSession(
+  file: File,
+  knowledgeLevel: KnowledgeLevel = 'intermediate',
+  existingSessionId: string,
+): Promise<UploadResponse> {
+  const form = new FormData()
+  form.append('file', file)
+  form.append('knowledge_level', knowledgeLevel)
+  form.append('existing_session_id', existingSessionId)
+
+  const res = await fetch(`${BACKEND_URL}/api/upload`, {
+    method: 'POST',
+    body: form,
+  })
+
+  if (!res.ok) {
+    const err = await res.text()
+    throw new Error(`Upload failed: ${err}`)
+  }
+  return res.json()
+}
+
+export async function getGraph(sessionId: string): Promise<GraphData | null> {
+  const res = await fetch(`${BACKEND_URL}/api/graph/${sessionId}`)
+  if (!res.ok) return null
+  return res.json()
+}
+
+export async function getPersona(sessionId: string): Promise<PersonaData | null> {
+  const res = await fetch(`${BACKEND_URL}/api/persona/${sessionId}`)
+  if (!res.ok) return null
   return res.json()
 }
 

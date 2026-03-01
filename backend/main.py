@@ -1,7 +1,9 @@
 """FastAPI backend: file upload, WebSocket streaming, session management."""
+import asyncio
 import json
 import logging
 import os
+import re
 import uuid
 from contextlib import asynccontextmanager
 from typing import AsyncGenerator, Any
@@ -12,7 +14,7 @@ from fastapi.responses import FileResponse, JSONResponse
 
 from agent import cleanup_session, get_or_create_session, get_session
 from config import PARSED_DIR, UPLOAD_DIR
-from tools.nemotron import _vector_store, nemotron_embed
+from tools.nemotron import _vector_store, get_graph, run_nemotron_embed
 from tools.paper import chunk_text, extract_text_direct, image_to_base64, pdf_to_page_images
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s – %(message)s")
@@ -57,11 +59,19 @@ async def health():
 async def upload_paper(
     file: UploadFile = File(...),
     knowledge_level: str = Form("intermediate"),
+    existing_session_id: str = Form(None),
 ):
     if not file.filename or not file.filename.lower().endswith(".pdf"):
         raise HTTPException(status_code=400, detail="Only PDF files are accepted")
 
-    session_id = str(uuid.uuid4())
+    # Determine session: reuse existing or create new
+    if existing_session_id:
+        session_id = existing_session_id
+        session = get_or_create_session(session_id, knowledge_level)
+    else:
+        session_id = str(uuid.uuid4())
+        session = get_or_create_session(session_id, knowledge_level)
+
     session_upload_dir = os.path.join(UPLOAD_DIR, session_id)
     os.makedirs(session_upload_dir, exist_ok=True)
 
@@ -78,13 +88,19 @@ async def upload_paper(
     page_paths = pdf_to_page_images(pdf_path, PARSED_DIR, session_id)
     num_pages = len(page_paths)
 
-    # Create agent session
-    session = get_or_create_session(session_id, knowledge_level)
-    session.pdf_path = pdf_path
-    session.paper_title = safe_name.replace(".pdf", "")
+    paper_title = safe_name.replace(".pdf", "")
+    paper_id = str(uuid.uuid4())[:8]
+
+    # Track paper in session
+    if not existing_session_id:
+        session.pdf_path = pdf_path
+        session.paper_title = paper_title
+
+    session.add_paper(paper_id, paper_title, pdf_path, num_pages)
 
     return JSONResponse({
         "session_id": session_id,
+        "paper_id": paper_id,
         "filename": safe_name,
         "num_pages": num_pages,
         "knowledge_level": knowledge_level,
@@ -119,7 +135,7 @@ async def list_page_images(session_id: str):
 # Fast parsing pipeline (bypasses agent for speed)
 # ---------------------------------------------------------------------------
 
-async def parse_paper_pipeline(pdf_path: str, session_id: str) -> AsyncGenerator[dict[str, Any], None]:
+async def parse_paper_pipeline(pdf_path: str, session_id: str, paper_id: str = "main", paper_title: str = "") -> AsyncGenerator[dict[str, Any], None]:
     """Extract text with PyMuPDF, chunk, embed via NVIDIA, store in vector store.
 
     Yields parse_progress dicts so the frontend can show live progress,
@@ -148,7 +164,7 @@ async def parse_paper_pipeline(pdf_path: str, session_id: str) -> AsyncGenerator
                "message": f"Chunking page {page_num}/{total_pages}…"}
         for chunk in chunk_text(text, chunk_size=400, overlap=50):
             all_chunks.append(chunk)
-            all_meta.append({"page": page_num})
+            all_meta.append({"page": page_num, "paper_id": paper_id, "paper_title": paper_title})
 
     if not all_chunks:
         yield {"type": "error", "content": "No readable text found — the PDF may be image-only."}
@@ -163,27 +179,66 @@ async def parse_paper_pipeline(pdf_path: str, session_id: str) -> AsyncGenerator
         yield {"type": "parse_progress", "stage": "embedding",
                "page": batch_num, "total": n_batches,
                "message": f"Embedding batch {batch_num}/{n_batches} ({len(batch)} chunks)…"}
-        result = await nemotron_embed({"texts": batch, "input_type": "passage"})
+        result = await run_nemotron_embed({"texts": batch, "input_type": "passage"})
         data = json.loads(result["content"][0]["text"])
         if "error" in data:
             yield {"type": "error", "content": f"Embedding failed: {data['error']}"}
             return
         all_embeddings.extend(data["embeddings"])
 
-    # Step 4: write directly to vector store
+    # Step 4: append to vector store (supports multi-paper)
     yield {"type": "parse_progress", "stage": "indexing",
            "page": total_pages, "total": total_pages,
            "message": f"Indexing {len(all_chunks)} chunks…"}
-    _vector_store[session_id] = [
+    if session_id not in _vector_store:
+        _vector_store[session_id] = []
+    _vector_store[session_id].extend([
         {"text": chunk, "embedding": emb, "metadata": meta}
         for chunk, emb, meta in zip(all_chunks, all_embeddings, all_meta)
-    ]
-    logger.info(f"Session {session_id}: indexed {len(all_chunks)} chunks from {total_pages} pages")
+    ])
+    logger.info(f"Session {session_id}: indexed {len(all_chunks)} chunks from {total_pages} pages (paper_id={paper_id})")
+
+    # Step 5: kick off graph extraction in background (first paper only or all papers)
+    asyncio.create_task(_extract_graph(session_id, all_chunks))
 
     yield {"type": "parse_done",
            "chunks": len(all_chunks),
            "pages": total_pages,
+           "paper_id": paper_id,
            "message": f"Ready! {len(all_chunks)} chunks indexed from {total_pages} pages."}
+
+
+async def _extract_graph(session_id: str, chunks: list[str]) -> None:
+    """Background task: extract knowledge graph nodes/edges from paper text via Nemotron."""
+    from tools.nemotron import nemotron_reason, set_graph
+    try:
+        # Take first ~2000 words
+        combined = " ".join(chunks)
+        words = combined.split()
+        sample = " ".join(words[:2000])
+
+        prompt = (
+            "Extract 8-12 key concepts from this research paper text as JSON.\n"
+            "Return ONLY valid JSON in this exact format:\n"
+            '{"nodes": [{"id": "n1", "label": "Concept Name", "type": "concept"}], '
+            '"edges": [{"source": "n1", "target": "n2", "label": "relates to"}]}\n'
+            "Node types must be one of: concept, method, dataset, result\n"
+            "Include 8-12 nodes and meaningful edges between them.\n\n"
+            f"Paper text:\n{sample}"
+        )
+        result = await nemotron_reason({"prompt": prompt, "enable_thinking": False})
+        raw = result["content"][0]["text"]
+
+        # Extract JSON from the response
+        json_match = re.search(r'\{.*"nodes".*"edges".*\}', raw, re.DOTALL)
+        if json_match:
+            graph_data = json.loads(json_match.group())
+            set_graph(session_id, graph_data)
+            logger.info(f"Graph extracted for session {session_id}: {len(graph_data.get('nodes', []))} nodes")
+        else:
+            logger.warning(f"Graph extraction: could not parse JSON for session {session_id}")
+    except Exception as e:
+        logger.warning(f"Graph extraction failed for {session_id}: {e}")
 
 
 # ---------------------------------------------------------------------------
@@ -210,11 +265,17 @@ async def websocket_endpoint(websocket: WebSocket, session_id: str):
                 # Inject session context into the message so the agent knows which session/files to access
                 enriched = content
                 if session.pdf_path and os.path.exists(session.pdf_path):
+                    papers_info = session.papers_summary()
+                    persona_ctx = session.persona.context_prompt()
                     enriched = (
                         f"[Session: {session_id} | PDF: {session.pdf_path} | "
                         f"Parsed images dir: {os.path.join(PARSED_DIR, session_id)} | "
-                        f"Level: {session.knowledge_level}]\n\n{content}"
+                        f"Level: {session.knowledge_level}]\n"
+                        f"[Papers loaded: {papers_info}]\n"
+                        + (f"[Learner profile: {persona_ctx}]\n" if persona_ctx else "")
+                        + f"\n{content}"
                     )
+                session.persona.record_interaction(content, session.paper_title)
 
                 async for chunk in session.send_message(enriched):
                     await websocket.send_json(chunk)
@@ -229,10 +290,15 @@ async def websocket_endpoint(websocket: WebSocket, session_id: str):
 
             elif msg_type == "parse_paper":
                 # Fast direct pipeline — bypasses the agent entirely
-                if not session.pdf_path:
+                paper_id = data.get("paper_id", "main")
+                paper_title = data.get("paper_title", session.paper_title)
+                # Look up pdf_path from session paper registry first, fallback to session default
+                paper_entry = next((p for p in session.papers if p["paper_id"] == paper_id), None)
+                pdf_path = (paper_entry["pdf_path"] if paper_entry else None) or session.pdf_path
+                if not pdf_path:
                     await websocket.send_json({"type": "error", "content": "No PDF uploaded yet"})
                     continue
-                async for chunk in parse_paper_pipeline(session.pdf_path, session_id):
+                async for chunk in parse_paper_pipeline(pdf_path, session_id, paper_id, paper_title):
                     await websocket.send_json(chunk)
                 await websocket.send_json({"type": "done"})
 
@@ -247,6 +313,36 @@ async def websocket_endpoint(websocket: WebSocket, session_id: str):
             await websocket.send_json({"type": "error", "content": str(e)})
         except Exception:
             pass
+
+
+# ---------------------------------------------------------------------------
+# Persona endpoint
+# ---------------------------------------------------------------------------
+
+@app.get("/api/persona/{session_id}")
+async def get_persona(session_id: str):
+    session = get_session(session_id)
+    if not session:
+        raise HTTPException(status_code=404, detail="Session not found")
+    p = session.persona
+    return JSONResponse({
+        "interaction_count": p.interaction_count,
+        "papers_read": p.papers_read,
+        "recent_topics": p.concepts_mentioned[-10:],
+        "knowledge_level": p.knowledge_level,
+    })
+
+
+# ---------------------------------------------------------------------------
+# Knowledge graph endpoint
+# ---------------------------------------------------------------------------
+
+@app.get("/api/graph/{session_id}")
+async def get_graph_endpoint(session_id: str):
+    data = get_graph(session_id)
+    if not data:
+        raise HTTPException(status_code=404, detail="Graph not ready yet")
+    return JSONResponse(data)
 
 
 # ---------------------------------------------------------------------------

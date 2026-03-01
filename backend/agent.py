@@ -4,6 +4,8 @@ import logging
 from collections.abc import AsyncGenerator
 from typing import Any
 
+from persona import UserPersona
+
 from claude_agent_sdk import (
     AgentDefinition,
     AssistantMessage,
@@ -264,9 +266,29 @@ class PaperMentorSession:
         self.knowledge_level = knowledge_level
         self.paper_title: str = ""
         self.pdf_path: str = ""
+        self.persona = UserPersona(session_id=session_id, knowledge_level=knowledge_level)
+        # [{paper_id, title, pdf_path, num_pages}]
+        self.papers: list[dict] = []
         self._client: ClaudeSDKClient | None = None
         self._connected = False
         self._lock = asyncio.Lock()
+
+    def add_paper(self, paper_id: str, title: str, pdf_path: str, num_pages: int) -> None:
+        """Register a paper in this session (multi-paper support)."""
+        # Avoid duplicates
+        if not any(p["paper_id"] == paper_id for p in self.papers):
+            self.papers.append({
+                "paper_id": paper_id,
+                "title": title,
+                "pdf_path": pdf_path,
+                "num_pages": num_pages,
+            })
+
+    def papers_summary(self) -> str:
+        """Human-readable list of loaded papers for context injection."""
+        if not self.papers:
+            return self.paper_title or "none"
+        return ", ".join(f"{p['title']} ({p['num_pages']}p)" for p in self.papers)
 
     async def _ensure_connected(self) -> None:
         if self._connected:

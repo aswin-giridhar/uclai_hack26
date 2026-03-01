@@ -172,7 +172,15 @@ function UserBubble({ content }: { content: string }) {
 }
 
 /* ── AI message ───────────────────────────────────── */
+const EVAL_PHRASES = ['you got right', 'you missed', 'misconception', 'well done', 'incorrect', 'correct', 'your understanding', 'you explained']
+
+function isEvalResponse(content: string): boolean {
+  const lower = content.toLowerCase()
+  return EVAL_PHRASES.some(p => lower.includes(p))
+}
+
 function AiBubble({ content, streaming }: { content: string; streaming?: boolean }) {
+  const evalStyle = !streaming && isEvalResponse(content)
   return (
     <div className="animate-fade-up" style={{
       display: 'flex', gap: 10, margin: '8px 0', alignItems: 'flex-start',
@@ -188,12 +196,17 @@ function AiBubble({ content, streaming }: { content: string; streaming?: boolean
       </div>
       <div style={{
         maxWidth: '84%', padding: '11px 15px',
-        background: 'var(--surface)',
+        background: evalStyle ? 'rgba(251,191,36,.04)' : 'var(--surface)',
         borderRadius: '3px 14px 14px 14px',
-        border: '1px solid var(--border)',
-        borderLeft: '2px solid var(--ai)',
+        border: `1px solid ${evalStyle ? 'rgba(251,191,36,.25)' : 'var(--border)'}`,
+        borderLeft: `2px solid ${evalStyle ? 'var(--amber)' : 'var(--ai)'}`,
         color: 'var(--text-2)', fontSize: '14px', lineHeight: 1.6,
       }}>
+        {evalStyle && (
+          <div style={{ fontSize: '11px', color: 'var(--amber)', marginBottom: 6, fontWeight: 500 }}>
+            Feynman Evaluation
+          </div>
+        )}
         <div className="prose prose-sm max-w-none">
           <ReactMarkdown remarkPlugins={[remarkGfm]}>{content}</ReactMarkdown>
         </div>
@@ -275,6 +288,11 @@ function Chip({ text, onClick }: { text: string; onClick: () => void }) {
   )
 }
 
+const FEYNMAN_PROMPT =
+  "Use the Feynman technique: Ask me to explain one key concept from this paper in my own words. " +
+  "After I respond, evaluate my understanding — identify what I got right, what I missed, and any misconceptions. " +
+  "Then ask a follow-up to deepen my understanding."
+
 /* ── Main ─────────────────────────────────────────── */
 export function ChatInterface() {
   const { messages, currentStreamText, isThinking, isParsing, parseMessage, sendMessage, sessionId } = useApp()
@@ -294,6 +312,11 @@ export function ChatInterface() {
     sendMessage(text)
     setInput('')
     if (textareaRef.current) textareaRef.current.style.height = 'auto'
+  }
+
+  const triggerExplainBack = () => {
+    if (!sessionId || isBusy) return
+    sendMessage(FEYNMAN_PROMPT)
   }
 
   const adjustHeight = (el: HTMLTextAreaElement) => {
@@ -373,6 +396,28 @@ export function ChatInterface() {
         borderTop: '1px solid var(--border)',
         background: 'var(--surface)', flexShrink: 0,
       }}>
+        {/* Test me button row */}
+        {sessionId && (
+          <div style={{ marginBottom: 8, display: 'flex', gap: 6 }}>
+            <button
+              onClick={triggerExplainBack}
+              disabled={isBusy}
+              title="Feynman technique: test your understanding"
+              style={{
+                padding: '5px 11px', borderRadius: 8,
+                border: '1px solid rgba(251,191,36,.3)',
+                background: 'rgba(251,191,36,.06)',
+                color: isBusy ? 'var(--text-3)' : 'var(--amber)',
+                fontSize: '12px', cursor: isBusy ? 'default' : 'pointer',
+                fontFamily: 'inherit', transition: 'all .14s',
+              }}
+              onMouseEnter={e => { if (!isBusy) (e.currentTarget as HTMLElement).style.background = 'rgba(251,191,36,.12)' }}
+              onMouseLeave={e => { (e.currentTarget as HTMLElement).style.background = 'rgba(251,191,36,.06)' }}
+            >
+              🧠 Test me
+            </button>
+          </div>
+        )}
         <div style={{
           display: 'flex', gap: 10, alignItems: 'flex-end',
           background: 'var(--surface-2)',
