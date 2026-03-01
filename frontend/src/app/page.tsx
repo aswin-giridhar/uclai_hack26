@@ -1,0 +1,175 @@
+'use client'
+
+import React, { useState } from 'react'
+import { AppProvider, useApp } from '@/components/AppContext'
+import { ChatInterface } from '@/components/ChatInterface'
+import { FigurePanel } from '@/components/FigurePanel'
+import { FileUpload } from '@/components/FileUpload'
+import { LevelSelector } from '@/components/LevelSelector'
+import { PaperViewer } from '@/components/PaperViewer'
+import { QuizMode } from '@/components/QuizMode'
+
+type Tab = 'paper' | 'figures' | 'quiz'
+
+const TABS: { id: Tab; label: string; icon: string }[] = [
+  { id: 'paper',   label: 'Paper',   icon: '📑' },
+  { id: 'figures', label: 'Figures', icon: '🖼️' },
+  { id: 'quiz',    label: 'Quiz',    icon: '🧩' },
+]
+
+function MainLayout() {
+  const { sessionId, paperTitle, wsConnected, isParsing } = useApp()
+  const [tab, setTab] = useState<Tab>('paper')
+
+  if (!sessionId) return <FileUpload />
+
+  return (
+    <div style={{
+      display: 'flex', flexDirection: 'column',
+      height: '100vh', background: 'var(--bg)', overflow: 'hidden',
+    }}>
+
+      {/* ── Top bar ────────────────────────────────── */}
+      <header style={{
+        display: 'flex', alignItems: 'center', gap: 12,
+        padding: '0 16px',
+        height: 48, flexShrink: 0,
+        borderBottom: '1px solid var(--border)',
+        background: 'var(--surface)',
+      }}>
+        {/* Logo */}
+        <span style={{
+          fontFamily: "'Cormorant Garamond', Georgia, serif",
+          fontSize: '17px', fontWeight: 400, color: 'var(--text)',
+          letterSpacing: '.01em', flexShrink: 0,
+        }}>
+          Paper<span style={{ color: 'var(--accent)' }}>Mentor</span>
+        </span>
+
+        {/* Divider */}
+        <div style={{ width: 1, height: 18, background: 'var(--border)', flexShrink: 0 }} />
+
+        {/* Paper title */}
+        <span style={{
+          color: 'var(--text-2)', fontSize: '13px',
+          overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap',
+          flex: '1 1 0', minWidth: 0,
+        }} title={paperTitle}>
+          {paperTitle}
+        </span>
+
+        {/* Status */}
+        <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexShrink: 0 }}>
+          <div style={{
+            width: 6, height: 6, borderRadius: '50%',
+            background: wsConnected ? 'var(--green)' : 'var(--red)',
+            boxShadow: wsConnected ? '0 0 5px rgba(74,222,128,.5)' : 'none',
+            flexShrink: 0,
+          }} />
+          {isParsing && (
+            <span style={{
+              color: 'var(--amber)', fontSize: '11px',
+              display: 'flex', alignItems: 'center', gap: 4,
+            }}>
+              <span style={{
+                width: 10, height: 10, borderRadius: '50%',
+                border: '1.5px solid rgba(251,191,36,.3)',
+                borderTopColor: 'var(--amber)',
+                display: 'inline-block',
+                animation: 'spin-smooth 1.1s linear infinite',
+              }} />
+              Parsing
+            </span>
+          )}
+        </div>
+
+        {/* Level selector */}
+        <LevelSelector />
+
+        {/* New paper */}
+        <button
+          onClick={() => window.location.reload()}
+          title="Upload a new paper"
+          style={{
+            padding: '5px 11px', borderRadius: 8,
+            border: '1px solid var(--border)',
+            background: 'transparent', color: 'var(--text-3)',
+            fontSize: '12px', cursor: 'pointer', fontFamily: 'inherit',
+            transition: 'all .14s', flexShrink: 0,
+          }}
+          onMouseEnter={e => { (e.currentTarget as HTMLElement).style.borderColor = 'var(--border-2)'; (e.currentTarget as HTMLElement).style.color = 'var(--text-2)' }}
+          onMouseLeave={e => { (e.currentTarget as HTMLElement).style.borderColor = 'var(--border)'; (e.currentTarget as HTMLElement).style.color = 'var(--text-3)' }}
+        >
+          + New
+        </button>
+      </header>
+
+      {/* ── Body ────────────────────────────────────── */}
+      <div style={{ display: 'flex', flex: 1, overflow: 'hidden' }}>
+
+        {/* Chat panel — 55% */}
+        <div style={{
+          width: '55%', minWidth: 320,
+          borderRight: '1px solid var(--border)',
+          display: 'flex', flexDirection: 'column',
+          overflow: 'hidden',
+        }}>
+          <ChatInterface />
+        </div>
+
+        {/* Right panel — 45% */}
+        <div style={{
+          flex: 1, display: 'flex', flexDirection: 'column', overflow: 'hidden',
+        }}>
+          {/* Tabs */}
+          <div style={{
+            display: 'flex',
+            borderBottom: '1px solid var(--border)',
+            background: 'var(--surface)',
+            flexShrink: 0, height: 40,
+          }}>
+            {TABS.map(({ id, label, icon }) => {
+              const active = tab === id
+              return (
+                <button
+                  key={id}
+                  onClick={() => setTab(id)}
+                  style={{
+                    flex: 1, display: 'flex', alignItems: 'center',
+                    justifyContent: 'center', gap: 6,
+                    border: 'none', borderBottom: `2px solid ${active ? 'var(--accent)' : 'transparent'}`,
+                    background: active ? 'rgba(232,148,90,.04)' : 'transparent',
+                    color: active ? 'var(--accent)' : 'var(--text-3)',
+                    fontSize: '12px', fontWeight: active ? 500 : 400,
+                    cursor: 'pointer', fontFamily: 'inherit',
+                    transition: 'all .15s',
+                  }}
+                  onMouseEnter={e => { if (!active) (e.currentTarget as HTMLElement).style.color = 'var(--text-2)' }}
+                  onMouseLeave={e => { if (!active) (e.currentTarget as HTMLElement).style.color = 'var(--text-3)' }}
+                >
+                  <span style={{ fontSize: '13px' }}>{icon}</span>
+                  {label}
+                </button>
+              )
+            })}
+          </div>
+
+          {/* Tab content */}
+          <div style={{ flex: 1, overflow: 'hidden' }}>
+            {tab === 'paper'   && <PaperViewer />}
+            {tab === 'figures' && <FigurePanel />}
+            {tab === 'quiz'    && <QuizMode />}
+          </div>
+        </div>
+      </div>
+    </div>
+  )
+}
+
+export default function Home() {
+  return (
+    <AppProvider>
+      <MainLayout />
+    </AppProvider>
+  )
+}

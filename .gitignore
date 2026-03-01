@@ -1,0 +1,14 @@
+node_modules/
+.next/
+.claude/
+.env
+__pycache__/
+*.pyc
+uploads/
+parsed/
+.venv/
+venv/
+dist/
+.DS_Store
+*.egg-info/
+CLAUDE.md
