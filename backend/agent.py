@@ -261,12 +261,17 @@ def _describe_tool(name: str, inp: dict) -> str:
 class PaperMentorSession:
     """Persistent multi-turn session backed by ClaudeSDKClient."""
 
-    def __init__(self, session_id: str, knowledge_level: str = "intermediate"):
+    def __init__(self, session_id: str, knowledge_level: str = "intermediate", user_id: str = "", parsed_dir: str = ""):
         self.session_id = session_id
         self.knowledge_level = knowledge_level
         self.paper_title: str = ""
         self.pdf_path: str = ""
-        self.persona = UserPersona(session_id=session_id, knowledge_level=knowledge_level)
+        self._parsed_dir = parsed_dir
+        # Load persisted persona if user_id provided, else fresh
+        if user_id and parsed_dir:
+            self.persona = UserPersona.load(user_id, session_id, parsed_dir)
+        else:
+            self.persona = UserPersona(session_id=session_id, knowledge_level=knowledge_level)
         # [{paper_id, title, pdf_path, num_pages}]
         self.papers: list[dict] = []
         self._client: ClaudeSDKClient | None = None
@@ -361,9 +366,9 @@ class PaperMentorSession:
 _sessions: dict[str, PaperMentorSession] = {}
 
 
-def get_or_create_session(session_id: str, knowledge_level: str = "intermediate") -> PaperMentorSession:
+def get_or_create_session(session_id: str, knowledge_level: str = "intermediate", user_id: str = "", parsed_dir: str = "") -> PaperMentorSession:
     if session_id not in _sessions:
-        _sessions[session_id] = PaperMentorSession(session_id, knowledge_level)
+        _sessions[session_id] = PaperMentorSession(session_id, knowledge_level, user_id, parsed_dir)
     return _sessions[session_id]
 
 

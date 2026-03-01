@@ -60,6 +60,7 @@ async def upload_paper(
     file: UploadFile = File(...),
     knowledge_level: str = Form("intermediate"),
     existing_session_id: str = Form(None),
+    user_id: str = Form(""),
 ):
     if not file.filename or not file.filename.lower().endswith(".pdf"):
         raise HTTPException(status_code=400, detail="Only PDF files are accepted")
@@ -67,10 +68,10 @@ async def upload_paper(
     # Determine session: reuse existing or create new
     if existing_session_id:
         session_id = existing_session_id
-        session = get_or_create_session(session_id, knowledge_level)
+        session = get_or_create_session(session_id, knowledge_level, user_id, PARSED_DIR)
     else:
         session_id = str(uuid.uuid4())
-        session = get_or_create_session(session_id, knowledge_level)
+        session = get_or_create_session(session_id, knowledge_level, user_id, PARSED_DIR)
 
     session_upload_dir = os.path.join(UPLOAD_DIR, session_id)
     os.makedirs(session_upload_dir, exist_ok=True)
@@ -366,6 +367,7 @@ async def websocket_endpoint(websocket: WebSocket, session_id: str):
                         + f"\n{content}"
                     )
                 session.persona.record_interaction(content, session.paper_title)
+                session.persona.save(PARSED_DIR)
 
                 async for chunk in session.send_message(enriched):
                     await websocket.send_json(chunk)

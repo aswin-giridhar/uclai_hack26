@@ -1,6 +1,17 @@
 const BACKEND_URL = process.env.NEXT_PUBLIC_BACKEND_URL ?? 'http://localhost:8001'
 const WS_URL = BACKEND_URL.replace(/^http/, 'ws')
 
+/** Returns a stable user ID stored in localStorage — same browser = same user. */
+export function getUserId(): string {
+  if (typeof window === 'undefined') return ''
+  let uid = localStorage.getItem('papermentor_user_id')
+  if (!uid) {
+    uid = crypto.randomUUID()
+    localStorage.setItem('papermentor_user_id', uid)
+  }
+  return uid
+}
+
 export type KnowledgeLevel = 'beginner' | 'intermediate' | 'expert'
 
 export interface UploadResponse {
@@ -68,6 +79,7 @@ export async function uploadPaper(
   const form = new FormData()
   form.append('file', file)
   form.append('knowledge_level', knowledgeLevel)
+  form.append('user_id', getUserId())
 
   const res = await fetch(`${BACKEND_URL}/api/upload`, {
     method: 'POST',
@@ -90,6 +102,7 @@ export async function addPaperToSession(
   form.append('file', file)
   form.append('knowledge_level', knowledgeLevel)
   form.append('existing_session_id', existingSessionId)
+  form.append('user_id', getUserId())
 
   const res = await fetch(`${BACKEND_URL}/api/upload`, {
     method: 'POST',
