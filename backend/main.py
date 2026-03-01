@@ -142,7 +142,7 @@ async def parse_paper_pipeline(pdf_path: str, session_id: str, paper_id: str = "
     Yields parse_progress dicts so the frontend can show live progress,
     then a final parse_done when complete.
     """
-    EMBED_BATCH = 32  # chunks per NVIDIA embed call
+    EMBED_BATCH = 24  # chunks per NVIDIA embed call (smaller = more concurrency, better for small papers)
 
     # Step 1: extract text with PyMuPDF (local, instant)
     yield {"type": "parse_progress", "stage": "extracting", "page": 0, "total": 0,

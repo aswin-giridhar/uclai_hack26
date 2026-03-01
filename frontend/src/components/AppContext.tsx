@@ -145,18 +145,25 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
           type: 'text',
           timestamp: Date.now(),
         })
-        // Fetch graph + summary after delay (background tasks may still be running)
-        setTimeout(async () => {
+        // Fetch page texts immediately (available right after parse)
+        getPageTexts(sessionIdRef.current!).then(texts => { if (texts.length) setPageTexts(texts) })
+
+        // Poll for graph + summary — retry every 4s up to 5 times (covers 4–20s NVIDIA latency)
+        let attempts = 0
+        let graphDone = false
+        let summaryDone = false
+        const poll = setInterval(async () => {
           const sid = sessionIdRef.current
-          if (!sid) return
-          const [graph, summary, texts] = await Promise.all([
-            getGraph(sid),
-            getSummary(sid),
-            getPageTexts(sid),
+          if (!sid || (graphDone && summaryDone) || ++attempts > 5) {
+            clearInterval(poll)
+            return
+          }
+          const [graph, summary] = await Promise.all([
+            graphDone ? null : getGraph(sid),
+            summaryDone ? null : getSummary(sid),
           ])
-          if (graph) setGraphData(graph)
-          if (summary) setSummaryData(summary)
-          if (texts.length) setPageTexts(texts)
+          if (graph) { setGraphData(graph); graphDone = true }
+          if (summary) { setSummaryData(summary); summaryDone = true }
         }, 4000)
         break
 
