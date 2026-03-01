@@ -84,10 +84,17 @@ async def upload_paper(
 
     logger.info(f"Uploaded PDF: {pdf_path} ({len(content):,} bytes)")
 
-    # Convert pages to images in a thread (CPU-bound, uses PyMuPDF — fast but sync)
+    # Get page count instantly from PDF metadata (no rendering needed)
+    import fitz as _fitz
+    _doc = _fitz.open(pdf_path)
+    num_pages = len(_doc)
+    _doc.close()
+
+    # Render page images in background — frontend polls /api/pages as they appear
     loop = asyncio.get_event_loop()
-    page_paths = await loop.run_in_executor(None, pdf_to_page_images, pdf_path, PARSED_DIR, session_id)
-    num_pages = len(page_paths)
+    asyncio.create_task(
+        loop.run_in_executor(None, pdf_to_page_images, pdf_path, PARSED_DIR, session_id)
+    )
 
     paper_title = safe_name.replace(".pdf", "")
     paper_id = str(uuid.uuid4())[:8]
@@ -300,6 +307,13 @@ async def websocket_endpoint(websocket: WebSocket, session_id: str):
     logger.info(f"WebSocket connected: {session_id}")
 
     session = get_or_create_session(session_id)
+
+    # Detect server restart: session exists in registry but has no parsed data
+    if not session.pdf_path:
+        await websocket.send_json({
+            "type": "server_restart",
+            "content": "Server was restarted. Please re-upload your PDF to continue.",
+        })
 
     try:
         while True:

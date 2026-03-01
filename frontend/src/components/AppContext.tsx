@@ -183,14 +183,27 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         setIsParsing(false)
         setParseMessage('')
         setIsThinking(false)
-        // Refresh persona after each agent response
+        // Refresh persona only after actual user interactions (not after parse)
         setTimeout(async () => {
           const sid = sessionIdRef.current
           if (sid) {
             const p = await getPersona(sid)
-            if (p) setPersona(p)
+            if (p && p.interaction_count > 0) setPersona(p)
           }
         }, 500)
+        break
+
+      case 'server_restart':
+        // Server restarted — in-memory session lost, prompt re-upload
+        pushMessage({
+          id: nextId(),
+          role: 'assistant',
+          content: chunk.content ?? 'Server restarted. Please upload your PDF again.',
+          type: 'error',
+          timestamp: Date.now(),
+        })
+        setIsParsing(false)
+        setIsThinking(false)
         break
 
       case 'error':

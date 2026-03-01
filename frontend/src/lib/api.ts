@@ -50,7 +50,7 @@ export interface PageText {
 }
 
 export interface ChatChunk {
-  type: 'text' | 'thinking' | 'tool_use' | 'result' | 'done' | 'error' | 'level_set' | 'pong'
+  type: 'text' | 'thinking' | 'tool_use' | 'result' | 'done' | 'error' | 'level_set' | 'pong' | 'server_restart'
   content?: string
   tool?: string
   session_id?: string
